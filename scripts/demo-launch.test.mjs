@@ -52,3 +52,10 @@ test('a Quit that fails falls back to ending the process, and the launch error s
   await assert.rejects(launchHidden(f.call, ARGS, f.kill), /did not start on a hidden desktop/);
   assert.deepEqual(f.kills, [77]);
 });
+
+test('a target whose close button has another name is closed through that button', async () => {
+  const f = fakes(REUSED);
+  await assert.rejects(launchHidden(f.call, ARGS, f.kill, 'Close'), /did not start on a hidden desktop/);
+  assert.deepEqual(f.calls[1].args, { name: 'Close', action: 'click' });
+  assert.deepEqual(f.kills, []);
+});

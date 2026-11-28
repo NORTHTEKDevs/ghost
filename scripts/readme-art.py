@@ -1,10 +1,13 @@
-"""Draws the README banner and the measured-claims card in the demo GIF's
-palette (GitHub dark, the green that means "verified"), with one type pairing
-of their own: Bahnschrift Bold for the name and the numbers, Segoe UI Light
-for the words. Both are drawn at 1200px and shown at 520px, the demo's width,
-so their text stays readable when GitHub shrinks them to a 400px phone column.
+"""Draws the README art: the banner, the measured-claims card, the loop
+diagram, the Quick start button, and the demo GIF in the same language (dark
+ground with a dot grid, Ghost mint for what is verified, Bahnschrift Bold for
+names and numbers, Segoe UI for the words). The panels are drawn at 1200px
+and shown at the full column width, so their text stays readable when GitHub
+shrinks them to a 400px phone column.
 
-    python scripts/readme-art.py        # writes assets/banner.png, assets/proof.png
+    python scripts/readme-art.py
+    # writes assets/banner.png, proof.png, loop.png, quick-start.png and
+    # demo-readme.gif (from assets/demo-stacked.gif, built by demo-gif.py)
 
 The numbers on the proof card come from docs/background-mode.md and
 docs/benchmarks.md; change them there first.
@@ -17,6 +20,7 @@ BG, BORDER = "#0d1117", "#30363d"
 TEXT, MUTED = "#e6edf3", "#8b949e"
 GREEN = "#5ce6c0"  # Ghost mint: "verified" in every panel
 PRIMER_GREEN = (0x3f, 0xb9, 0x50)  # what demo-gif.py drew the verified lines in
+PRIMER_BLUE = (0x58, 0xa6, 0xff)  # and the tool name; white here, so mint is the one accent
 W, PAD = 1200, 48  # 48 of 1200 is ~21px at 520, the demo frame's inset
 
 
@@ -125,27 +129,29 @@ def banner():
 
 
 def proof():
+    """The measured claims, one per row: the number, then what it counts in
+    Segoe UI Regular (the light cut thins out when a phone shrinks the card).
+    Shown at the full column width like the other panels."""
     rows = [
         ("1 in ~2,950", ["keystrokes a person typed during six agent", "runs left their window"]),
         ("0", ["focus losses in a 160-action soak,", "and 0 unverified results"]),
         ("14 of 14", ["benchmark tasks passed, scored by", "re-observing the app"]),
     ]
-    NUM, LINE, GAP = 118, 64, 56
+    NUM, LINE, GAP = 112, 60, 48
+    big = display(NUM)
+    lf = first_font(["segoeui.ttf", "DejaVuSans.ttf"], 46)
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    words = min(fit(probe, l, light, 54, W - 2 * PAD).size for _, ls in rows for l in ls)
-    lf = light(words)
-    row_h = NUM + 20 + LINE * 2
+    assert max(probe.textlength(l, font=lf) for _, ls in rows for l in ls) <= W - 2 * PAD, "caption too wide"
+    row_h = NUM + 18 + LINE * 2
     H = PAD * 2 + row_h * len(rows) + GAP * (len(rows) - 1)
     im = textured(W, H)
     d = ImageDraw.Draw(im)
-    corner_mark(d, W)
-    big = display(NUM)
     top = PAD
     for i, (num, lines) in enumerate(rows):
         if i:
             d.line((PAD, top - GAP // 2, W - PAD, top - GAP // 2), fill=BORDER, width=2)
         d.text((PAD, top), num, font=big, fill=GREEN, anchor="la")
-        y = top + NUM + 20
+        y = top + NUM + 18
         for line in lines:
             d.text((PAD, y), line, font=lf, fill=TEXT, anchor="la")
             y += LINE
@@ -153,44 +159,37 @@ def proof():
     im.save(ROOT / "assets/proof.png", optimize=True)
 
 
-def title_inset():
-    """assets/demo-stacked.gif with the captured window's title bar repeated
-    under the window at twice its size (nearest-neighbour, so it is the same
-    pixels, only larger). The title is what proves the click in the last
-    step, and at phone width the original is about 7px tall."""
+def demo_art():
+    """assets/demo-stacked.gif in the art's language: the step captions re-set
+    in the display face, the verified lines in the mint, and the dot grid
+    wherever the frame shows bare ground. The captured window's pixels are
+    left as Ghost took them."""
     src = Image.open(ROOT / "assets/demo-stacked.gif")
     frames, durations = [], []
     # The step captions demo-gif.py drew into each frame, in frame order
     # (result first). Re-set here in the art's display face.
-    captions = ["Click again. The window title proves it.",
-                "Launch an app. Ghost starts it on a hidden desktop.",
-                "Type into a field, in the background.",
-                "Click a button. Ghost checks it took effect."]
-    BAND, SCALE, CROP_W, CROP_H = 84, 2, 262, 26
+    captions = ["Approved, off-screen, and verified.",
+                "Ghost opens the app on a hidden desktop.",
+                "Types the invoice number, in the background.",
+                "Clicks Approve and checks it took effect."]
+    bgc = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5))
+    mint = tuple(int(GREEN[i:i + 2], 16) for i in (1, 3, 5))
     for i in range(src.n_frames):
         src.seek(i)
-        durations.append(src.info.get("duration", 2600))
+        durations.append(src.info.get("duration", 2400))
         f = src.convert("RGB").copy()
         w, h = f.size
         # The window is the only thing light across the whole middle of the
-        # frame (the headline is light text on dark, with gaps).
+        # frame (the caption is light text on dark, with gaps).
         def window_row(y):
             return all(sum(f.getpixel((x, y))) > 500 for x in range(w * 3 // 10, w * 7 // 10, 8))
-        rows = [y for y in range(h) if window_row(y)]
-        top = rows[0]
+        top = next(y for y in range(h) if window_row(y))
         left = next(x for x in range(w) if sum(f.getpixel((x, top + 4))) > 600)
-        # Walk down the window's light left margin to the end of its client
-        # area, then through the dark frame under it.
-        bottom = top
-        while bottom + 1 < h and sum(f.getpixel((left + 3, bottom + 1))) > 500:
-            bottom += 1
-        while bottom + 1 < h and sum(f.getpixel((left + 3, bottom + 1))) < 60 and \
-                sum(f.getpixel((left + 3, bottom + 1))) != sum(f.getpixel((2, bottom + 1))):
-            bottom += 1
         head = Image.new("RGB", (w, top - 4), BG)
         hd = ImageDraw.Draw(head)
+        unit = w / 600  # demo-gif.py's stacked layout is drawn at 600px times --scale
+        hf = display(round(30 * unit))
         words, lines, line = captions[i].split(), [], ""
-        hf = display(27)
         for word in words:
             trial = f"{line} {word}".strip()
             if hd.textlength(trial, font=hf) <= w - 2 * left:
@@ -199,44 +198,45 @@ def title_inset():
                 lines.append(line)
                 line = word
         lines.append(line)
-        ly = (top - 4 - 34 * len(lines)) // 2 + 4
+        step = round(36 * unit)
+        ly = (top - 4 - step * len(lines)) // 2 + 2
         for text in lines:
             hd.text((left, ly), text, font=hf, fill=TEXT)
-            ly += 34
+            ly += step
         f.paste(head, (0, 0))
-        # Contrast-stretched so the proof reads; the pixels are the capture's.
-        crop = ImageOps.autocontrast(f.crop((left + 2, top, left + 2 + CROP_W, top + CROP_H)), cutoff=1)
-        zoom = crop.resize((CROP_W * SCALE, CROP_H * SCALE), Image.NEAREST)
-        out = Image.new("RGB", (w, h + BAND), BG)
-        grid = textured(w, h + BAND)
-        out.paste(f.crop((0, 0, w, bottom + 1)), (0, 0))
-        y = bottom + 1 + (BAND - CROP_H * SCALE) // 2
-        out.paste(zoom, (left, y))
-        d = ImageDraw.Draw(out)
-        d.rectangle((left - 1, y - 1, left + CROP_W * SCALE, y + CROP_H * SCALE), outline=BORDER)
-        out.paste(f.crop((0, bottom + 1, w, h)), (0, bottom + 1 + BAND))
-        bgc = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5))
-        mint = tuple(int(GREEN[i:i + 2], 16) for i in (1, 3, 5))
-        px = out.load()
-        for yy in range(out.height):
+        px = f.load()
+        white = tuple(int(TEXT[i:i + 2], 16) for i in (1, 3, 5))
+        # Below the window only (the window's own colours are the app's): a
+        # pixel that is the ground blended toward Primer green by t becomes the
+        # ground blended toward the mint by the same t, and Primer blue toward
+        # white.
+        for yy in range(top, h):
             for xx in range(w):
                 r, g, b = px[xx, yy]
-                t = (g - bgc[1]) / (PRIMER_GREEN[1] - bgc[1])
-                if t <= 0.05 or t > 1.05:
-                    continue
-                expect = [bgc[k] + t * (PRIMER_GREEN[k] - bgc[k]) for k in range(3)]
-                if all(abs(c - e) <= 10 for c, e in zip((r, g, b), expect)):
-                    px[xx, yy] = tuple(round(bgc[k] + t * (mint[k] - bgc[k])) for k in range(3))
-        # The same dot grid wherever the frame shows bare panel ground.
-        bg = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5))
-        o, g = out.load(), grid.load()
-        for yy in range(out.height):
+                for src_c, dst_c in ((PRIMER_GREEN, mint), (PRIMER_BLUE, white)):
+                    t = (g - bgc[1]) / (src_c[1] - bgc[1])
+                    if t <= 0.05 or t > 1.05:
+                        continue
+                    expect = [bgc[k] + t * (src_c[k] - bgc[k]) for k in range(3)]
+                    if all(abs(c - e) <= 10 for c, e in zip((r, g, b), expect)):
+                        px[xx, yy] = tuple(round(bgc[k] + t * (dst_c[k] - bgc[k])) for k in range(3))
+                        break
+        grid = textured(w, h).load()
+        for yy in range(h):
             for xx in range(w):
-                if o[xx, yy] == bg:
-                    o[xx, yy] = g[xx, yy]
-        frames.append(out)
-    frames[0].save(ROOT / "assets/demo-stacked-title.gif", save_all=True, append_images=frames[1:],
-                   duration=durations, loop=0, optimize=True)
+                if px[xx, yy] == bgc:
+                    px[xx, yy] = grid[xx, yy]
+        frames.append(f)
+    # One palette for every frame, so a colour keeps its index across frames.
+    sheet = Image.new("RGB", (frames[0].width, sum(f.height for f in frames)))
+    y = 0
+    for f in frames:
+        sheet.paste(f, (0, y))
+        y += f.height
+    palette = sheet.quantize(colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    paletted = [f.quantize(palette=palette, dither=Image.Dither.NONE) for f in frames]
+    paletted[0].save(ROOT / "assets/demo-readme.gif", save_all=True, append_images=paletted[1:],
+                     duration=durations, loop=0, optimize=False)
 
 
 def cta():
@@ -256,15 +256,14 @@ def loop():
     H = 300
     im = textured(W, H)
     d = ImageDraw.Draw(im)
-    gap = 56
+    gap = 40
     box_w = (W - 2 * PAD - 2 * gap) // 3
     word, code = display(58), mono(38)
-    corner_mark(d, W)
     for i, (label, call) in enumerate(steps):
         x = PAD + i * (box_w + gap)
         d.rounded_rectangle((x, 60, x + box_w, H - 60), radius=18, outline=BORDER, width=3)
         d.text((x + box_w // 2, 125), label, font=word, fill=TEXT, anchor="mm")
-        d.text((x + box_w // 2, 192), call, font=code, fill=GREEN if i == 2 else "#b1bac4", anchor="mm")
+        d.text((x + box_w // 2, 192), call, font=code, fill=GREEN if i == 2 else TEXT, anchor="mm")
         if i < 2:
             ax = x + box_w + 10
             d.line((ax, H // 2, ax + gap - 22, H // 2), fill=GREEN, width=5)
@@ -275,7 +274,7 @@ def loop():
 if __name__ == "__main__":
     banner()
     proof()
-    title_inset()
+    demo_art()
     loop()
     cta()
-    print("wrote assets/banner.png, assets/proof.png, assets/demo-stacked-title.gif, assets/loop.png")
+    print("wrote assets/banner.png, assets/proof.png, assets/demo-readme.gif, assets/loop.png, assets/quick-start.png")
