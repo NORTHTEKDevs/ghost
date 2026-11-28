@@ -1,21 +1,26 @@
-<img src="assets/banner.png" width="520" alt="Ghost: AI agents use the apps on your computer, in the background. Every action verified.">
-
-[![CI](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/NORTHTEKDevs/ghost?color=blue)](https://github.com/NORTHTEKDevs/ghost/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/banner-phone.png">
+  <img src="assets/banner.png" width="100%" alt="Ghost: AI agents use the apps on your computer, in the background. Every action verified.">
+</picture>
 
 <a href="#quick-start"><img src="assets/quick-start.png" width="160" alt="Quick start"></a>
 
-[Connect](#2-connect-your-client) · [Try it](#3-try-it) · [Safety](#safety-model) · [Docs](docs/README.md)
+[Install](#1-install) · [Connect](#2-connect-your-client) · [Try it](#3-try-it) · [Safety](#safety-model) · [Docs](docs/README.md)
+
+[![CI](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NORTHTEKDevs/ghost?color=0c7a5f&labelColor=1c1e21)](https://github.com/NORTHTEKDevs/ghost/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0c7a5f.svg?labelColor=1c1e21)](LICENSE)
 
 <p>
-  <a href="assets/demo.gif"><img src="assets/demo-stacked-title.gif" width="520" alt="The run's result first: an agent's second click on a button returns verified: true, verified_by: title, focus_preserved: true and cursor_preserved: true, Ghost's screenshot shows the window title counting the click (repeated at twice its size under the window), and the user's foreground window recorded 0 changes. Then the run from the start: Ghost launches the app on its hidden desktop, types into a field and clicks a button, each call verified."></a>
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/demo-readme-phone.gif">
+  <img src="assets/demo-readme.gif" width="100%" alt="The result first: an invoice-approval app whose Status field reads Approved for invoice INV-2041, and ghost_assert returning passed: true, value: Approved, with the user's foreground window recording 0 changes. Then the run from the start: Ghost opens the app on its hidden desktop, types INV-2041 into the Invoice field and clicks Approve, each action returning verified: true with focus and cursor preserved.">
+</picture>
 </p>
 
-An agent drives an app on Ghost's hidden desktop, never on your screen; the
-strip under each window is its title bar at twice the size. Recorded, not
-drawn: [recording script](scripts/demo-capture.mjs) ·
-[full-width recording](assets/demo.gif).
+An agent approved invoice INV-2041 in a desktop app and proved it, while
+the app stayed on Ghost's hidden desktop, never on your screen. Recorded
+with Ghost 0.24.8, not drawn: [recording script](scripts/demo-capture.mjs).
 
 Ghost is an [MCP](https://modelcontextprotocol.io) server, a CLI and a local
 REST API. It gives an agent the operating system's own control surface: the
@@ -38,7 +43,10 @@ screen and returns <code>verified:&nbsp;true</code> only when the change really 
 call it cannot complete fails with an error that says why.
 
 <p>
-  <img src="assets/proof.png" width="520" alt="Measured: 1 in about 2,950 keystrokes a person typed during six agent runs left their window. 0 focus losses in a 160-action soak, with 0 unverified results. 14 of 14 benchmark tasks passed when scored by re-observing the app.">
+  <picture>
+  <source media="(max-width: 600px)" srcset="assets/proof-phone.png">
+  <img src="assets/proof.png" width="100%" alt="Measured: 1 in about 2,950 keystrokes a person typed during six agent runs left their window. 0 focus losses in a 160-action soak, and 0 unverified results in that soak. 14 of 14 benchmark tasks passed when scored by re-observing the app.">
+  </picture>
 </p>
 
 How these were measured: [background mode](docs/background-mode.md#when-an-app-takes-the-foreground-itself)
@@ -274,7 +282,10 @@ ghost verify
 ## How an agent uses it
 
 <p>
-  <img src="assets/loop.png" width="520" alt="The loop: look with ghost_see, act with ghost_act, confirm with verified: true.">
+  <picture>
+  <source media="(max-width: 600px)" srcset="assets/loop-phone.png">
+  <img src="assets/loop.png" width="100%" alt="The loop: look with ghost_see, which reads every control's name, role and state; act with ghost_act, which clicks and types in the background; confirm with verified: true, returned only when the change shows. Then back to look.">
+  </picture>
 </p>
 
 The loop is look, act, confirm:
@@ -312,6 +323,13 @@ retries and conditions), the HTTP API and the Rust SDK:
 Anything that can reach a Ghost server can control the desktop as you, so
 Ghost is built around who can reach it, what an agent may do, and how you take
 control back.
+
+<p>
+  <picture>
+  <source media="(max-width: 600px)" srcset="assets/safety-phone.png">
+  <img src="assets/safety.png" width="100%" alt="You keep control. Stop: Ctrl+Alt+G halts every acting call, everywhere. Resume: ghost reset, and only you can; an agent's reset is refused. Your mouse: locked, agents stay in the background.">
+  </picture>
+</p>
 
 - **Emergency stop.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> halts every
   acting call in every Ghost process, releases held keys and ends programs
