@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-browser"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-cache"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "blake3",
  "crossbeam-channel",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-cli"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "clap",
  "ghost-browser",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-core"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "blake3",
  "criterion",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-ground"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "criterion",
  "ort",
@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-http"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "axum",
  "clap",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-intent"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "async-trait",
  "criterion",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-linux"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "arboard",
  "ashpd",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-macos"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-mcp"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "ghost-browser",
  "ghost-core",
@@ -1313,14 +1313,14 @@ dependencies = [
 
 [[package]]
 name = "ghost-platform"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ghost-session"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "async-trait",
  "ghost-browser",
@@ -1342,7 +1342,7 @@ dependencies = [
 
 [[package]]
 name = "ghost-testbed"
-version = "0.24.6"
+version = "0.24.8"
 dependencies = [
  "windows",
 ]
