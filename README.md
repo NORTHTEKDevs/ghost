@@ -324,6 +324,13 @@ Anything that can reach a Ghost server can control the desktop as you, so
 Ghost is built around who can reach it, what an agent may do, and how you take
 control back.
 
+<p>
+  <picture>
+  <source media="(max-width: 600px)" srcset="assets/safety-phone.png">
+  <img src="assets/safety.png" width="100%" alt="You keep control. Stop: Ctrl+Alt+G halts every acting call, everywhere. Resume: ghost reset, and only you can; an agent's reset is refused. Your mouse: locked, agents stay in the background.">
+  </picture>
+</p>
+
 - **Emergency stop.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>G</kbd> halts every
   acting call in every Ghost process, releases held keys and ends programs
   Ghost's shells started. Read-only calls keep answering.

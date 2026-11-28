@@ -364,6 +364,81 @@ def loop():
     return out
 
 
+# ---------------------------------------------------------------- safety
+
+def keycaps(d, x, y, keys, f, gap=10):
+    """Keys drawn as keycaps on one baseline; returns the x after the last."""
+    for i, key in enumerate(keys):
+        w = d.textlength(key, font=f) + f.size
+        h = f.size * 1.5
+        d.rounded_rectangle((x, y - h / 2, x + w, y + h / 2), radius=f.size // 4, outline=INK, width=2)
+        d.line((x + 4, y + h / 2 + 2, x + w - 4, y + h / 2 + 2), fill=RULE, width=3)
+        d.text((x + w / 2, y), key, font=f, fill=INK, anchor="mm")
+        x += w
+        if i < len(keys) - 1:
+            d.text((x + gap, y), "+", font=f, fill=FADED, anchor="lm")
+            x += gap * 2 + d.textlength("+", font=f)
+    return x
+
+
+SAFETY = [("stop", ["Ctrl", "Alt", "G"], None, "every acting call, everywhere"),
+          ("resume", None, "ghost reset", "only you; an agent's reset is refused"),
+          ("your mouse", None, "locked", "agents stay in the background")]
+
+
+def safety():
+    PAD = 64
+    word_f, key_f, code_f, note_f = display(48), mono_bold(28), mono(32), sans(26)
+    ROW = 92
+    H = 120 + ROW * 3 + 40
+    im = receipt(W, H, 12)
+    d = ImageDraw.Draw(im)
+    d.text((PAD, 58), "YOU KEEP CONTROL", font=mono_bold(26), fill=INK, anchor="lm")
+    d.text((W - PAD, 58), "3 lines", font=mono(24), fill=FADED, anchor="rm")
+    dashed(d, PAD, 92, W - PAD, 92)
+    y = 120
+    for i, (word, keys, code, note) in enumerate(SAFETY):
+        mid = y + ROW // 2
+        d.text((PAD, mid), word, font=word_f, fill=INK, anchor="lm")
+        if keys:
+            end = keycaps(d, PAD + 310, mid, keys, key_f)
+        else:
+            d.text((PAD + 310, mid), code, font=code_f, fill=ACCENT if code == "locked" else INK, anchor="lm")
+            end = PAD + 310 + d.textlength(code, font=code_f)
+        assert W - PAD - d.textlength(note, font=note_f) > end + 40, "note would hit the keys"
+        d.text((W - PAD, mid), note, font=note_f, fill=FADED, anchor="rm")
+        y += ROW
+        if i < 2:
+            dashed(d, PAD, y, W - PAD, y, dash=3, gap=7)
+    out = [save(im, "safety.png")]
+
+    PAD = 40
+    word_f, key_f, code_f, note_f = display(48), mono_bold(28), mono(32), sans(30)
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    notes = [wrap(probe, n, note_f, PW - 2 * PAD) for *_, n in SAFETY]
+    rows = [82 + 38 * len(n) + 34 for n in notes]
+    H = 112 + sum(rows) + 20
+    im = receipt(PW, H, 10)
+    d = ImageDraw.Draw(im)
+    d.text((PAD, 50), "YOU KEEP CONTROL", font=mono_bold(26), fill=INK, anchor="lm")
+    dashed(d, PAD, 82, PW - PAD, 82)
+    y = 112
+    for i, (word, keys, code, note) in enumerate(SAFETY):
+        d.text((PAD, y + 34), word, font=word_f, fill=INK, anchor="lm")
+        if keys:
+            x = PW - PAD - sum(d.textlength(k, font=key_f) + key_f.size for k in keys)                 - (len(keys) - 1) * (20 + d.textlength("+", font=key_f))
+            keycaps(d, x, y + 36, keys, key_f)
+        else:
+            d.text((PW - PAD, y + 36), code, font=code_f, fill=ACCENT if code == "locked" else INK, anchor="rm")
+        for j, line in enumerate(notes[i]):
+            d.text((PAD, y + 70 + j * 38), line, font=note_f, fill=FADED)
+        y += rows[i]
+        if i < 2:
+            dashed(d, PAD, y - 16, PW - PAD, y - 16, dash=3, gap=7)
+    out.append(save(im, "safety-phone.png"))
+    return out
+
+
 # ---------------------------------------------------------------- button
 
 def cta():
@@ -400,13 +475,14 @@ def summary(call):
 def demo_frame(cut, fmt, step, index, total, shot, fields, audit, height=None):
     """One demo frame on a receipt. Returns (image, height it needs)."""
     wide = cut == "wide"
-    w, PAD, tooth = (W, 56, 12) if wide else (PW, 36, 10)
+    w, PAD, tooth = (W, 64, 12) if wide else (PW, 40, 10)
+    rule_y = 92 if wide else 82
     cap_f = display(44 if wide else 38)
     lab_f = mono(20 if wide else 22)
     call_f, line_f = mono_bold(30), mono(24 if wide else 26)
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     cap = wrap(probe, step["label"], cap_f, w - 2 * PAD)
-    cap_h = 34 + len(cap) * (cap_f.size + 10) + 18
+    cap_h = rule_y + 22 + len(cap) * (cap_f.size + 10) + 16
     bar, inset = 40, 16
     if wide:
         sw = 640
@@ -427,12 +503,18 @@ def demo_frame(cut, fmt, step, index, total, shot, fields, audit, height=None):
     body_bottom = cy + 44 + line_f.size + 22 + len(lines) * pitch
     seal = None
     if audit is not None:
-        seal = stamp([("VERIFIED", display(56 if wide else 52))], angle=-7)
-        body_bottom += seal.height + 10
+        seal = stamp([("VERIFIED", display(56 if wide else 48))], angle=-7)
+        if wide:
+            body_bottom += seal.height + 10
     need = max(fy1, body_bottom) + 44
     im = receipt(w, height or need, tooth)
     d = ImageDraw.Draw(im)
-    y = 34
+    # The card header every receipt shares: a mono label over a dashed rule.
+    mid = (rule_y + 14) // 2
+    d.text((PAD, mid), "RECORDED RUN", font=mono_bold(26), fill=INK, anchor="lm")
+    d.text((w - PAD, mid), f"step {index + 1} of {total}", font=mono(24), fill=FADED, anchor="rm")
+    dashed(d, PAD, rule_y, w - PAD, rule_y)
+    y = rule_y + 22
     for line in cap:
         d.text((PAD, y), line, font=cap_f, fill=INK)
         y += cap_f.size + 10
@@ -445,8 +527,12 @@ def demo_frame(cut, fmt, step, index, total, shot, fields, audit, height=None):
     for key, text, ok in lines:
         leader(d, cx0, cx1, yy, key, text, line_f, vcol=ACCENT if ok else INK)
         yy += pitch
-    if seal is not None:
-        im.alpha_composite(seal, (cx1 - seal.width + 8, yy + 4))
+    if seal is not None and wide:
+        # Bottom of the result column, level with the window's lower edge.
+        im.alpha_composite(seal, (cx1 - seal.width + 8, max(yy + 4, fy1 - seal.height + 6)))
+    elif seal is not None:
+        # Beside the call name, clear of the window and the result lines.
+        im.alpha_composite(seal, (cx1 - seal.width + 8, cy - 16))
     return im, need
 
 
@@ -490,7 +576,7 @@ def demo(capture):
 
 
 if __name__ == "__main__":
-    written = banner() + proof() + loop() + cta()
+    written = banner() + proof() + loop() + safety() + cta()
     if "--capture" in sys.argv:
         written += demo(sys.argv[sys.argv.index("--capture") + 1])
     print("wrote", ", ".join("assets/" + n for n in written))
