@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAPER = (240, 234, 220)
 GRAIN = (229, 222, 206)
 INK = (28, 30, 33)
-FADED = (110, 104, 90)
+FADED = (88, 82, 70)  # 6.5:1 on the paper
 RULE = (196, 188, 170)
 ACCENT = (12, 122, 95)  # Ghost mint #5ce6c0, darkened to read as ink on paper
 KEY = (255, 0, 255)  # outside the torn edge; transparent in the GIFs
@@ -142,8 +142,8 @@ def hidden_desktop(d, x0, y0, x1, y1, bar, label_font):
     for a, b, c, e in ((x0, y0, x1, y0), (x0, y1, x1, y1), (x0, y0, x0, y1), (x1, y0, x1, y1),
                        (x0, y0 + bar, x1, y0 + bar)):
         dashed(d, a, b, c, e, col=FADED, width=2, dash=12, gap=8)
-    d.text((x0 + 16, y0 + bar // 2), "Ghost's hidden desktop", font=label_font, fill=FADED, anchor="lm")
-    d.text((x1 - 16, y0 + bar // 2), "not on your screen", font=label_font, fill=FADED, anchor="rm")
+    d.text((x0 + 16, y0 + bar // 2), "Ghost's hidden desktop: not on your screen", font=label_font,
+           fill=FADED, anchor="lm")
 
 
 def leader(d, x0, x1, y, key, value, f, vcol=INK):
@@ -199,26 +199,25 @@ def save(im, name):
 # ---------------------------------------------------------------- banner
 
 def banner():
-    H, PAD = 446, 64
+    H, PAD = 500, 64
     im = receipt(W, H, 12)
     d = ImageDraw.Draw(im)
     mark = glyph(118)
     im.alpha_composite(mark, (PAD, 62))
     d.text((PAD + mark.width + 24, 62 + mark.height // 2 + 4), "Ghost", font=display(124), fill=INK, anchor="lm")
     f = sans(46)
-    y = 228
+    y = 212
     for line in ["AI agents use the apps on your computer,", "in the background."]:
         d.text((PAD, y), line, font=f, fill=INK)
         y += 60
+    # The stamp is kept for the demo's result frame, where it is earned.
+    d.text((PAD, y + 12), "Every action verified.", font=display(58), fill=ACCENT)
     dashed(d, PAD, H - 82, W - PAD, H - 82)
-    d.text((PAD, H - 56), "MCP server  ·  CLI  ·  REST API", font=mono(26), fill=FADED, anchor="lm")
-    d.text((W - PAD, H - 56), "Windows  ·  Linux", font=mono(26), fill=FADED, anchor="rm")
-    s = stamp([("EVERY ACTION", display(26)), ("VERIFIED", display(70))], angle=-6)
-    assert 20 + s.height <= 226, "stamp would cover the tagline"
-    im.alpha_composite(s, (W - PAD - s.width + 10, 20))
+    d.text((PAD, H - 56), "ships as: MCP server / CLI / REST API", font=mono(26), fill=FADED, anchor="lm")
+    d.text((W - PAD, H - 56), "runs on: Windows / Linux", font=mono(26), fill=FADED, anchor="rm")
     out = [save(im, "banner.png")]
 
-    H, PAD = 560, 40
+    H, PAD = 540, 40
     im = receipt(PW, H, 10)
     d = ImageDraw.Draw(im)
     mark = glyph(84)
@@ -229,11 +228,10 @@ def banner():
     for line in ["AI agents use the apps", "on your computer,", "in the background."]:
         d.text((PAD, y), line, font=f, fill=INK)
         y += 54
-    s = stamp([("EVERY ACTION", display(24)), ("VERIFIED", display(64))], angle=-6)
-    im.alpha_composite(s, (PW - PAD - s.width + 6, 330))
-    dashed(d, PAD, H - 64, PW - PAD, H - 64)
-    d.text((PAD, H - 40), "MCP · CLI · REST API", font=mono(24), fill=FADED, anchor="lm")
-    d.text((PW - PAD, H - 40), "Windows · Linux", font=mono(24), fill=FADED, anchor="rm")
+    d.text((PAD, y + 10), "Every action verified.", font=display(52), fill=ACCENT)
+    dashed(d, PAD, H - 104, PW - PAD, H - 104)
+    d.text((PAD, H - 76), "ships as: MCP / CLI / REST API", font=mono(24), fill=FADED, anchor="lm")
+    d.text((PAD, H - 42), "runs on: Windows / Linux", font=mono(24), fill=FADED, anchor="lm")
     out.append(save(im, "banner-phone.png"))
     return out
 
@@ -242,7 +240,8 @@ def banner():
 
 CLAIMS = [
     ("1 in ~2,950", "keystrokes a person typed during six agent runs left their window"),
-    ("0", "focus losses in a 160-action soak, and 0 unverified results"),
+    ("0", "focus losses in a 160-action soak"),
+    ("0", "unverified results in that soak"),
     ("14 of 14", "benchmark tasks passed, scored by re-observing the app"),
 ]
 
@@ -260,7 +259,7 @@ def proof():
     im = receipt(W, H, 12)
     d = ImageDraw.Draw(im)
     d.text((PAD, 58), "MEASURED, NOT CLAIMED", font=mono_bold(26), fill=INK, anchor="lm")
-    d.text((W - PAD, 58), "3 lines", font=small, fill=FADED, anchor="rm")
+    d.text((W - PAD, 58), f"{len(CLAIMS)} lines", font=small, fill=FADED, anchor="rm")
     dashed(d, PAD, 92, W - PAD, 92)
     y = 120
     for i, ((num, _), lines) in enumerate(zip(CLAIMS, wrapped)):
@@ -279,7 +278,7 @@ def proof():
     out = [save(im, "proof.png")]
 
     PAD = 40
-    num_f, txt_f, small = display(72), sans(34), mono(22)
+    num_f, txt_f, small = display(72), sans(34), mono(24)
     text_w = PW - 2 * PAD
     wrapped = [wrap(probe, t, txt_f, text_w) for _, t in CLAIMS]
     rows = [84 + 44 * len(ls) + 40 for ls in wrapped]
@@ -403,10 +402,10 @@ def demo_frame(cut, fmt, step, index, total, shot, fields, audit, height=None):
     wide = cut == "wide"
     w, PAD, tooth = (W, 56, 12) if wide else (PW, 36, 10)
     cap_f = display(44 if wide else 38)
-    lab_f = mono(20 if wide else 17)
+    lab_f = mono(20 if wide else 22)
     call_f, line_f = mono_bold(30), mono(24 if wide else 26)
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    cap = wrap(probe, step["label"], cap_f, w - 2 * PAD - 90)
+    cap = wrap(probe, step["label"], cap_f, w - 2 * PAD)
     cap_h = 34 + len(cap) * (cap_f.size + 10) + 18
     bar, inset = 40, 16
     if wide:
@@ -437,7 +436,6 @@ def demo_frame(cut, fmt, step, index, total, shot, fields, audit, height=None):
     for line in cap:
         d.text((PAD, y), line, font=cap_f, fill=INK)
         y += cap_f.size + 10
-    d.text((w - PAD, 40), f"{index + 1}/{total}", font=mono(24), fill=FADED, anchor="ra")
     hidden_desktop(d, fx0, fy0, fx1, fy1, bar, lab_f)
     im.paste(shot.resize((sw, sh), Image.LANCZOS), (fx0 + inset, fy0 + bar + inset))
     d.text((cx0, cy), step["call"]["name"], font=call_f, fill=INK)

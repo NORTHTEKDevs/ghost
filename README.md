@@ -3,13 +3,13 @@
   <img src="assets/banner.png" width="100%" alt="Ghost: AI agents use the apps on your computer, in the background. Every action verified.">
 </picture>
 
-[![CI](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/NORTHTEKDevs/ghost?color=blue)](https://github.com/NORTHTEKDevs/ghost/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
 <a href="#quick-start"><img src="assets/quick-start.png" width="160" alt="Quick start"></a>
 
 [Install](#1-install) · [Connect](#2-connect-your-client) · [Try it](#3-try-it) · [Safety](#safety-model) · [Docs](docs/README.md)
+
+[![CI](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NORTHTEKDevs/ghost?color=0c7a5f&labelColor=1c1e21)](https://github.com/NORTHTEKDevs/ghost/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0c7a5f.svg?labelColor=1c1e21)](LICENSE)
 
 <p>
 <picture>
@@ -45,7 +45,7 @@ call it cannot complete fails with an error that says why.
 <p>
   <picture>
   <source media="(max-width: 600px)" srcset="assets/proof-phone.png">
-  <img src="assets/proof.png" width="100%" alt="Measured: 1 in about 2,950 keystrokes a person typed during six agent runs left their window. 0 focus losses in a 160-action soak, with 0 unverified results. 14 of 14 benchmark tasks passed when scored by re-observing the app.">
+  <img src="assets/proof.png" width="100%" alt="Measured: 1 in about 2,950 keystrokes a person typed during six agent runs left their window. 0 focus losses in a 160-action soak, and 0 unverified results in that soak. 14 of 14 benchmark tasks passed when scored by re-observing the app.">
   </picture>
 </p>
 
