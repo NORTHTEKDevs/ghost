@@ -45,6 +45,213 @@ unsafe fn try_invoke(el: &IUIAutomationElement) -> Result<bool, CoreError> {
     }
 }
 
+/// How a background click was delivered. The ladder in
+/// [`click_background_chain`] tries these top to bottom; the keyboard rungs are
+/// [`focus_and_activate`]. Reported to the caller so an agent can see which
+/// route a control needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundClickMethod {
+    /// InvokePattern on the matched element.
+    Invoke,
+    /// InvokePattern on the parent of a matched text node.
+    InvokeParent,
+    /// TogglePattern (checkboxes, switches, toggle buttons).
+    Toggle,
+    /// SelectionItemPattern.Select (tabs, list items, radio buttons).
+    SelectionItem,
+    /// ExpandCollapsePattern (menu buttons, comboboxes, tree items). Chromium
+    /// drops InvokePattern from a button that carries aria-haspopup or
+    /// aria-expanded, so a "Menu" button is only reachable this way.
+    ExpandCollapse,
+    /// LegacyIAccessible DoDefaultAction (MSAA's "click"/"press"/"jump").
+    /// Chromium answers this for any element with a click handler, including
+    /// the generic divs and spans many web apps use as buttons.
+    DefaultAction,
+    /// UIA keyboard focus, then a posted Enter.
+    FocusEnter,
+    /// UIA keyboard focus, then a posted Space (checkbox and radio roles).
+    FocusSpace,
+    /// UIA keyboard focus only: clicking a text field means focusing it.
+    Focus,
+}
+
+impl BackgroundClickMethod {
+    /// Stable name for the tool result (`click_method`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Invoke => "invoke",
+            Self::InvokeParent => "invoke_parent",
+            Self::Toggle => "toggle",
+            Self::SelectionItem => "selection_item",
+            Self::ExpandCollapse => "expand_collapse",
+            Self::DefaultAction => "default_action",
+            Self::FocusEnter => "focus_enter",
+            Self::FocusSpace => "focus_space",
+            Self::Focus => "focus",
+        }
+    }
+}
+
+/// The pattern a lookup returned, or `None` when the element does not support
+/// it. A vanished element is an error, not "unsupported", so the caller can
+/// resolve it again instead of reporting the control as unclickable.
+///
+/// # Safety
+/// COM call on a live element.
+unsafe fn pattern_of<T: Interface>(el: &IUIAutomationElement, id: UIA_PATTERN_ID, what: &'static str) -> Result<Option<T>, CoreError> {
+    match el.GetCurrentPattern(id) {
+        Ok(p) => Ok(p.cast::<T>().ok()),
+        Err(e) if e.code().0 as u32 == UIA_E_ELEMENTNOTAVAILABLE => Err(CoreError::Win32 {
+            code: UIA_E_ELEMENTNOTAVAILABLE,
+            context: what,
+        }),
+        Err(_) => Ok(None),
+    }
+}
+
+fn win32(what: &'static str) -> impl Fn(windows::core::Error) -> CoreError {
+    move |e| CoreError::Win32 { code: e.code().0 as u32, context: what }
+}
+
+/// # Safety
+/// COM call on a live element.
+unsafe fn try_toggle(el: &IUIAutomationElement) -> Result<bool, CoreError> {
+    let Some(p) = pattern_of::<IUIAutomationTogglePattern>(el, UIA_TogglePatternId, "TogglePattern (element no longer available)")? else {
+        return Ok(false);
+    };
+    p.Toggle().map_err(win32("TogglePattern.Toggle"))?;
+    Ok(true)
+}
+
+/// # Safety
+/// COM call on a live element.
+unsafe fn try_select(el: &IUIAutomationElement) -> Result<bool, CoreError> {
+    let Some(p) = pattern_of::<IUIAutomationSelectionItemPattern>(el, UIA_SelectionItemPatternId, "SelectionItemPattern (element no longer available)")? else {
+        return Ok(false);
+    };
+    p.Select().map_err(win32("SelectionItemPattern.Select"))?;
+    Ok(true)
+}
+
+/// Expand a collapsed control, collapse an expanded one - what a click on it
+/// does. A leaf node has nothing to expand, so it is "unsupported".
+///
+/// # Safety
+/// COM call on a live element.
+unsafe fn try_expand_collapse(el: &IUIAutomationElement) -> Result<bool, CoreError> {
+    let Some(p) = pattern_of::<IUIAutomationExpandCollapsePattern>(el, UIA_ExpandCollapsePatternId, "ExpandCollapsePattern (element no longer available)")? else {
+        return Ok(false);
+    };
+    let state = p.CurrentExpandCollapseState().map_err(win32("ExpandCollapsePattern.State"))?;
+    if state == ExpandCollapseState_LeafNode {
+        return Ok(false);
+    }
+    if state == ExpandCollapseState_Expanded || state == ExpandCollapseState_PartiallyExpanded {
+        p.Collapse().map_err(win32("ExpandCollapsePattern.Collapse"))?;
+    } else {
+        p.Expand().map_err(win32("ExpandCollapsePattern.Expand"))?;
+    }
+    Ok(true)
+}
+
+/// MSAA default action through LegacyIAccessiblePattern. Only taken when the
+/// provider names a default action; an empty one means "nothing to do".
+///
+/// # Safety
+/// COM call on a live element.
+unsafe fn try_default_action(el: &IUIAutomationElement) -> Result<bool, CoreError> {
+    let Some(p) = pattern_of::<IUIAutomationLegacyIAccessiblePattern>(el, UIA_LegacyIAccessiblePatternId, "LegacyIAccessiblePattern (element no longer available)")? else {
+        return Ok(false);
+    };
+    let action = p.CurrentDefaultAction().map(|b| b.to_string()).unwrap_or_default();
+    if action.trim().is_empty() {
+        return Ok(false);
+    }
+    p.DoDefaultAction().map_err(win32("LegacyIAccessiblePattern.DoDefaultAction"))?;
+    Ok(true)
+}
+
+/// Background click ladder: every rung is a UIA/MSAA pattern call, so none of
+/// them moves the real cursor or asks for the foreground. Tried in order:
+/// Invoke (the element, then a text node's parent), Toggle, SelectionItem,
+/// ExpandCollapse, and the MSAA default action (the element, then a text
+/// node's parent). Returns the rung that took, or `NotActionableInBackground`
+/// when none applies - the keyboard rungs in [`focus_and_activate`] are next.
+pub fn click_background_chain(element: &UiaElement) -> Result<BackgroundClickMethod, CoreError> {
+    crate::stop::ensure_not_stopped()?;
+    unsafe {
+        if try_invoke(&element.0)? {
+            return Ok(BackgroundClickMethod::Invoke);
+        }
+        let parent = if element.control_type() == UIA_TextControlTypeId.0 as u32 {
+            parent_of(&element.0)
+        } else {
+            None
+        };
+        if let Some(p) = &parent {
+            if try_invoke(p)? {
+                return Ok(BackgroundClickMethod::InvokeParent);
+            }
+        }
+        if try_toggle(&element.0)? {
+            return Ok(BackgroundClickMethod::Toggle);
+        }
+        if try_select(&element.0)? {
+            return Ok(BackgroundClickMethod::SelectionItem);
+        }
+        if try_expand_collapse(&element.0)? {
+            return Ok(BackgroundClickMethod::ExpandCollapse);
+        }
+        if try_default_action(&element.0)? {
+            return Ok(BackgroundClickMethod::DefaultAction);
+        }
+        if let Some(p) = &parent {
+            if try_default_action(p)? {
+                return Ok(BackgroundClickMethod::DefaultAction);
+            }
+        }
+    }
+    Err(CoreError::NotActionableInBackground {
+        what: "click (no Invoke, Toggle, SelectionItem, ExpandCollapse or default action)",
+    })
+}
+
+/// The key that activates a focused control of this role: Space for check and
+/// radio boxes (Enter submits a form there), Enter for everything else, and no
+/// key at all for a text field - clicking a field means focusing it.
+pub fn activation_key_for(control_type: u32) -> Option<(u16, BackgroundClickMethod)> {
+    match super::element::role_id_to_name(control_type) {
+        "edit" | "document" | "combobox" => None,
+        "checkbox" | "radiobutton" => Some((0x20, BackgroundClickMethod::FocusSpace)),
+        _ => Some((0x0D, BackgroundClickMethod::FocusEnter)),
+    }
+}
+
+/// Last background rung: move keyboard focus to the element through UIA (focus
+/// inside the app - no SetForegroundWindow, no cursor) and post the activation
+/// key to whichever control `window_hwnd`'s thread then reports as focused.
+/// Text fields only take the focus. Errors with `NotActionableInBackground`
+/// when the element cannot take keyboard focus.
+pub fn focus_and_activate(element: &UiaElement, window_hwnd: isize) -> Result<BackgroundClickMethod, CoreError> {
+    crate::stop::ensure_not_stopped()?;
+    let focusable = unsafe { element.0.CurrentIsKeyboardFocusable() }.map(|b| b.as_bool()).unwrap_or(false);
+    if !focusable {
+        return Err(CoreError::NotActionableInBackground {
+            what: "click (no click pattern, and the element cannot take keyboard focus)",
+        });
+    }
+    unsafe { element.0.SetFocus() }.map_err(win32("SetFocus"))?;
+    let Some((vk, method)) = activation_key_for(element.control_type()) else {
+        return Ok(BackgroundClickMethod::Focus);
+    };
+    // The focus change is applied on the target's UI thread; give it a moment
+    // so the key lands on the control that now holds focus.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    let target = crate::input::BackgroundClicker::focused_control(window_hwnd);
+    crate::input::BackgroundClicker::send_key(target, vk)?;
+    Ok(method)
+}
+
 /// The control-view parent of `el`, if any.
 ///
 /// # Safety
@@ -180,4 +387,43 @@ pub fn is_editable_role(control_type: u32) -> bool {
         super::element::role_id_to_name(control_type),
         "edit" | "document" | "combobox"
     )
+}
+
+#[cfg(test)]
+mod click_ladder_tests {
+    use super::*;
+
+    #[test]
+    fn activation_key_follows_the_role() {
+        // edit, document, combobox: a click only focuses
+        assert_eq!(activation_key_for(50004), None);
+        assert_eq!(activation_key_for(50030), None);
+        assert_eq!(activation_key_for(50003), None);
+        // checkbox and radio: Space (Enter would submit the form)
+        assert_eq!(activation_key_for(50002), Some((0x20, BackgroundClickMethod::FocusSpace)));
+        assert_eq!(activation_key_for(50013), Some((0x20, BackgroundClickMethod::FocusSpace)));
+        // button, tab item, hyperlink: Enter
+        assert_eq!(activation_key_for(50000), Some((0x0D, BackgroundClickMethod::FocusEnter)));
+        assert_eq!(activation_key_for(50019), Some((0x0D, BackgroundClickMethod::FocusEnter)));
+        assert_eq!(activation_key_for(50005), Some((0x0D, BackgroundClickMethod::FocusEnter)));
+    }
+
+    #[test]
+    fn click_method_names_are_stable() {
+        // Agents match on these strings in the ghost_act result.
+        let all = [
+            (BackgroundClickMethod::Invoke, "invoke"),
+            (BackgroundClickMethod::InvokeParent, "invoke_parent"),
+            (BackgroundClickMethod::Toggle, "toggle"),
+            (BackgroundClickMethod::SelectionItem, "selection_item"),
+            (BackgroundClickMethod::ExpandCollapse, "expand_collapse"),
+            (BackgroundClickMethod::DefaultAction, "default_action"),
+            (BackgroundClickMethod::FocusEnter, "focus_enter"),
+            (BackgroundClickMethod::FocusSpace, "focus_space"),
+            (BackgroundClickMethod::Focus, "focus"),
+        ];
+        for (m, s) in all {
+            assert_eq!(m.as_str(), s);
+        }
+    }
 }
