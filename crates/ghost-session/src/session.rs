@@ -2841,6 +2841,8 @@ impl GhostSession {
         };
 
         let mut typed_via: &str = "";
+        // Which background route delivered a click (see BackgroundClickMethod).
+        let mut click_method: Option<&'static str> = None;
         let mut verified_by: Option<crate::click_verify::Signal> = None;
         // Set the moment a rung is seen to have taken the human's foreground
         // (see foreground_guard_end); the hand-back happens right there, before
@@ -2938,7 +2940,7 @@ impl GhostSession {
                     }
                 } else {
                     fallback_uia = true;
-                    match el.click_background() {
+                    let first = match el.click_background_method() {
                         // The element went away between the walk and the invoke -
                         // Chromium rebuilds its tree after every DOM change. Nothing
                         // was clicked, so resolving once more and invoking the fresh
@@ -2952,8 +2954,12 @@ impl GhostSession {
                                     query: format!("{by:?} in window '{window}' (element went away before the click)"),
                                     screenshot: None,
                                 })?;
-                            fresh.click_background()?;
+                            fresh.click_background_method()
                         }
+                        other => other,
+                    };
+                    match first {
+                        Ok(m) => click_method = Some(m),
                         // A name is a substring match over EVERY element, titles
                         // and text included, so a match can be something that
                         // cannot be clicked. Say what it was and how to narrow it.
@@ -2970,7 +2976,29 @@ impl GhostSession {
                                 el.name(),
                             )));
                         }
-                        other => other?,
+                        // A real control with no click pattern at all: the
+                        // keyboard rung (UIA focus + posted Enter/Space). Still
+                        // never the foreground and never the cursor; before this
+                        // the call failed here and agents unlocked the
+                        // foreground policy to get a coordinate click.
+                        Err(GhostError::Core(crate::engine::error::CoreError::NotActionableInBackground { .. })) => {
+                            match el.focus_activate_background(hwnd_raw) {
+                                Ok(m) => click_method = Some(m),
+                                Err(e) => {
+                                    return Err(GhostError::Vision(format!(
+                                        "ghost_act background: no background route could click the {} named {:?}: \
+                                         tried Invoke, Toggle, SelectionItem, ExpandCollapse, the default action and \
+                                         keyboard focus + Enter/Space ({e}). Nothing was clicked and the foreground was \
+                                         not touched. Next: ghost_find with role= to pick the real control (a parent \
+                                         button or link), or ghost_tab_click with a CSS selector when the window is a \
+                                         CDP browser",
+                                        crate::engine::uia::patterns::role_name(el.control_type()),
+                                        el.name(),
+                                    )));
+                                }
+                            }
+                        }
+                        Err(e) => return Err(e),
                     }
                 }
                 // A posted click is handled by the target's thread a moment
@@ -2987,7 +3015,12 @@ impl GhostSession {
                 verified_by = by;
                 focus_guard = self.foreground_guard_end(hwnd_raw, win.pid, fg_before).await;
                 let note = if fallback_uia {
-                    Some("clicked via UIA Invoke (windowless control) — the window may have activated; check focus_preserved")
+                    Some(match click_method {
+                        Some("focus_enter") | Some("focus_space") => "clicked via UIA keyboard focus + a posted activation key (no click pattern on this control); the foreground was not requested - check verified",
+                        Some("focus") => "focused the field via UIA (clicking a text field focuses it); type next",
+                        Some("invoke") | Some("invoke_parent") | None => "clicked via UIA Invoke (windowless control) — the window may have activated; check focus_preserved",
+                        Some(_) => "clicked via a UIA pattern (see click_method) — the window may have activated; check focus_preserved",
+                    })
                 } else if changed.is_none() {
                     Some("background click posted; PrintWindow couldn't verify the effect — read state to confirm")
                 } else if changed == Some(false) {
@@ -3056,6 +3089,9 @@ impl GhostSession {
         }
         if let (Some(obj), Some(by)) = (out.as_object_mut(), verified_by) {
             obj.insert("verified_by".into(), serde_json::Value::String(by.as_str().into()));
+        }
+        if let (Some(obj), Some(m)) = (out.as_object_mut(), click_method) {
+            obj.insert("click_method".into(), serde_json::Value::String(m.into()));
         }
         if let (Some(obj), Some(i)) = (out.as_object_mut(), index) {
             obj.insert("index".into(), serde_json::json!(i));

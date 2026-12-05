@@ -130,6 +130,44 @@ impl GhostElement {
         patterns::invoke_ex(&self.inner, false).map_err(GhostError::Core)
     }
 
+    /// Background click through the whole pattern ladder (Invoke, Toggle,
+    /// SelectionItem, ExpandCollapse, MSAA default action). Never foregrounds the
+    /// window and never moves the cursor. Returns the rung that took, as the
+    /// `click_method` name.
+    #[cfg(windows)]
+    pub fn click_background_method(&self) -> Result<&'static str> {
+        if is_stopped() { return Err(GhostError::Stopped); }
+        if self.is_definitely_disabled() {
+            return Err(GhostError::ElementNotInteractable {
+                element: self.inner.name(),
+                reason: "element is disabled".into(),
+            });
+        }
+        patterns::click_background_chain(&self.inner).map(|m| m.as_str()).map_err(GhostError::Core)
+    }
+
+    /// Other platforms keep their single background route.
+    #[cfg(not(windows))]
+    pub fn click_background_method(&self) -> Result<&'static str> {
+        self.click_background().map(|()| "invoke")
+    }
+
+    /// Keyboard rung of a background click: UIA focus, then a posted Enter or
+    /// Space to the control that holds focus in `window_hwnd` (text fields only
+    /// take the focus). No foreground request, no cursor.
+    #[cfg(windows)]
+    pub fn focus_activate_background(&self, window_hwnd: isize) -> Result<&'static str> {
+        if is_stopped() { return Err(GhostError::Stopped); }
+        patterns::focus_and_activate(&self.inner, window_hwnd).map(|m| m.as_str()).map_err(GhostError::Core)
+    }
+
+    #[cfg(not(windows))]
+    pub fn focus_activate_background(&self, _window_hwnd: isize) -> Result<&'static str> {
+        Err(GhostError::Core(crate::engine::error::CoreError::NotActionableInBackground {
+            what: "click (no keyboard-focus route on this platform)",
+        }))
+    }
+
     /// Background type: ValuePattern.SetValue ONLY. No foreground, no cursor, no
     /// keyboard fallback. Errors with `NotActionableInBackground` if there is no
     /// ValuePattern.

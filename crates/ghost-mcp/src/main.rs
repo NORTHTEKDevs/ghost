@@ -3284,9 +3284,15 @@ async fn handle_ghost_key(
             }
             return key_in_background(session, window, keys, hint).await;
         }
-        session.ensure_window_foreground(window).await.map_err(|e| {
-            format!("ghost_key: could not confirm '{window}' as foreground before sending keys: {e}")
-        })?;
+        if let Err(e) = session.ensure_window_foreground(window).await {
+            // Windows refuses SetForegroundWindow while the human is working in
+            // another app (the foreground lock), so this used to fail every
+            // time the operator was at the PC. Deliver the keys the way the
+            // background policy does instead, and say so; when that route
+            // cannot carry them either, return one error naming both causes
+            // and what to do next.
+            return foreground_denied_fallback(session, window, keys, hint, &e.to_string()).await;
+        }
     }
     // Handle "down:KEY" / "up:KEY" special forms.
     if let Some(k) = keys.strip_prefix("down:") {
@@ -3334,6 +3340,43 @@ fn background_key_plan(mods: &[String], key: &str) -> BackgroundKey {
     match ghost_session::EditCommand::from_ctrl_key(key) {
         Some(cmd) if ctrl_only => BackgroundKey::EditCommand(cmd),
         _ => BackgroundKey::Refuse,
+    }
+}
+
+/// The error text when neither the foreground nor the background route can
+/// deliver a `ghost_key`. Starts with a stable code an agent can match on.
+fn foreground_denied_error(window: &str, keys: &str, fg_err: &str, bg_err: &str) -> String {
+    format!(
+        "FOREGROUND_DENIED: ghost_key could not deliver '{keys}' to '{window}'. Foreground: {fg_err} \
+         (Windows keeps the foreground with the window the user is working in). Background route: {bg_err}. \
+         Nothing was sent. Next: for text, ghost_act action=type (UIA ValuePattern, no foreground); \
+         for a button, ghost_act action=click; for a CDP browser tab, ghost_tab_eval / ghost_tab_click; \
+         Ctrl+C/X/V/A/Z and single keys work in the background"
+    )
+}
+
+/// `ghost_key` with `window` under the foreground policy when the window could
+/// not be brought forward: retry through the background route and tag the
+/// result, or fail with [`foreground_denied_error`].
+async fn foreground_denied_fallback(
+    session: &GhostSession,
+    window: &str,
+    keys: &str,
+    hint: Option<isize>,
+    fg_err: &str,
+) -> std::result::Result<Value, String> {
+    if key_hold(keys).is_some() {
+        return Err(foreground_denied_error(window, keys, fg_err, "a held key cannot be posted"));
+    }
+    match key_in_background(session, window, keys, hint).await {
+        Ok(mut v) => {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("fallback".into(), json!("background"));
+                obj.insert("foreground_error".into(), json!(fg_err));
+            }
+            Ok(v)
+        }
+        Err(bg) => Err(foreground_denied_error(window, keys, fg_err, &bg)),
     }
 }
 
@@ -6404,3 +6447,23 @@ mod tool_reference_tests;
 
 #[cfg(test)]
 mod manifest_tests;
+
+#[cfg(test)]
+mod foreground_denied_tests {
+    use super::foreground_denied_error;
+
+    #[test]
+    fn foreground_denied_error_is_structured_and_actionable() {
+        let e = foreground_denied_error(
+            "URL Inspection - Comet",
+            "Ctrl+Shift+T",
+            "Core error: Could not confirm foreground for window: URL Inspection - Comet",
+            "combo 'Ctrl+Shift+T' was not sent",
+        );
+        assert!(e.starts_with("FOREGROUND_DENIED:"), "stable code first: {e}");
+        assert!(e.contains("'Ctrl+Shift+T'") && e.contains("'URL Inspection - Comet'"));
+        assert!(e.contains("Nothing was sent"), "says no keys went anywhere: {e}");
+        assert!(e.contains("ghost_act action=type"), "names a background route: {e}");
+        assert!(e.contains("was not sent"), "carries the background cause: {e}");
+    }
+}

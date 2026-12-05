@@ -5,6 +5,28 @@ dash, what that release was about. Versions follow [Semantic
 Versioning](https://semver.org/); Ghost is pre-1.0, so a minor version can
 change behaviour.
 
+## [Unreleased]
+
+### Fixed
+
+- **Background clicks on web controls without InvokePattern.** `ghost_act
+  action=click` in the background used to stop at InvokePattern and fail with
+  "Element not actionable in background mode" on menu buttons (Chromium drops
+  Invoke when a button has aria-haspopup), ARIA tabs, ARIA checkboxes and text
+  fields. It now walks a ladder of background-safe routes - Invoke, Toggle,
+  SelectionItem, ExpandCollapse, the MSAA default action, then UIA keyboard
+  focus plus a posted Enter or Space (focus only for a text field) - and the
+  result names the route in `click_method`. None of them moves the cursor or
+  asks for the foreground. Proven on a blurred Chromium window on a hidden
+  desktop by `crates/ghost-core/tests/chromium_background_click_ladder.rs`.
+- **`ghost_key` with `window` when Windows refuses the foreground.** The
+  foreground lock made "could not confirm ... as foreground" the answer every
+  time the user was working in another app. The keys now go through the
+  background route (the result carries `fallback: "background"` and the
+  foreground error); when that route cannot carry them either, the error starts
+  with `FOREGROUND_DENIED:` and names both causes and the background tools to
+  use instead.
+
 ## [0.24.8] - tools that describe themselves
 
 Every tool now says what it does to the world and what each of its
