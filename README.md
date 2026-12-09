@@ -477,7 +477,7 @@ again. To remove Ghost, see [uninstall](docs/install.md#uninstall).
 
 Pull requests: [CONTRIBUTING.md](CONTRIBUTING.md). Vulnerabilities go through
 [SECURITY.md](SECURITY.md), not public issues. [MIT](LICENSE), copyright 2026
-Northtek.
+[Northtek](https://northtek.io).
 
 Ghost is a general-purpose automation tool. Use it on systems you own or are
 authorized to automate, and within the terms of the software you drive.
