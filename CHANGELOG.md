@@ -7,8 +7,36 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- **macOS: the first native slice, and the first real build on a Mac.**
+  `cargo build --workspace` had never been run on macOS; on macOS 26.6.2 it
+  failed in `ghost-session` (16 missing engine functions). It now builds, and
+  `ghost-macos` discovers elements through the Accessibility API
+  (`AXUIElement`), acts with `AXPress` / `AXValue`, and captures the display
+  through CoreGraphics; `ghost-session`'s own act-then-verify runs on top of it
+  unchanged. Everything else (CGEvent input, clipboard, per-window capture,
+  OCR, AX events) still returns an explicit `Unsupported` error. Proven live,
+  not asserted: `crates/ghost-macos/tests/live_ax.rs` (`#[ignore]`d; needs the
+  Accessibility permission) against an AppKit test app. The full account,
+  including what `docs/macos-build.md` predicted wrongly, is in
+  `MACOS-REPORT.md`.
+
 ### Fixed
 
+- **macOS: first lookup of each element took 3-5 s.** `UiaTree::find_by_name_fast`
+  and `find_by_role_fast` simply called the full-desktop search instead of
+  trying the foreground window first, as the Windows and Linux engines do.
+  Every first lookup walked every window of every app (about 2.4 ms per
+  node), so one large Finder window made it 5 s; later calls were fast only
+  because the locator cache answered them. Now 0.4-0.6 s per action from a
+  fresh server. A live test freezes a background app and checks the lookup
+  does not wait on it.
+- **macOS: `ghost_shell` and the browser tools.** `ghost_shell` gated its bash
+  driver on `target_os = "linux"` and so tried to start `powershell` on macOS;
+  its emergency-stop group tracker read `/proc` and refused every shell on
+  macOS. Chrome, Chromium, Edge and Brave are now found in `/Applications`
+  bundles, not only on `PATH`.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

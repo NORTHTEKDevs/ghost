@@ -1,5 +1,25 @@
 # Ghost on macOS
 
+> **Update (8 Dec 2026): the first real build on a Mac has been run, and a
+> first native slice exists.** See [`MACOS-REPORT.md`](../MACOS-REPORT.md) in
+> the repo root for what actually happened, command by command, including
+> what this document predicted wrongly. The text below is the original and is
+> left unedited as the record of the prediction.
+
+**Current state (partial).** Works, verified live on one Mac against one
+AppKit test app: element discovery (`AXUIElement`), `AXPress` and `AXValue`
+acts with the session layer's re-read verify, acting on a background window
+without moving the foreground or the pointer, window list/focus/state, display
+capture. Not implemented, each an explicit `Unsupported`: CGEvent mouse and
+keyboard, clipboard, per-window capture, OCR, AX events. Unverified: any app
+other than the test app (Electron, SwiftUI, secure fields, menus, sheets).
+
+Permissions belong to the app that launched `ghost` (your terminal or MCP
+host), not to the binary: Accessibility for discovery and actions, Screen &
+System Audio Recording for screenshots. `ghost doctor` checks both. To run the
+live suite: `cargo test -p ghost-macos --test live_ax -- --ignored --test-threads=1`
+(needs Xcode's `swiftc`, or set `GHOST_LIVE_APP` to a prebuilt test app).
+
 **Status (21 Aug 2026): the known blocker is removed; the first real build on
 a Mac is the remaining test.** `crates/ghost-macos` now provides the engine
 `ghost-session` was missing, and `engine.rs` has a macOS arm. Verified from
