@@ -33,6 +33,15 @@ pub fn capture_window_printwindow(_hwnd_raw: isize) -> Result<(Vec<u8>, usize, u
     Err(CoreError::Unsupported { op: "capture_window_printwindow", needs: "ScreenCaptureKit (window capture)" })
 }
 
+pub fn capture_window_encoded(
+    _hwnd: isize,
+    _crop_screen: Option<(i32, i32, i32, i32)>,
+    _max_dim: Option<u32>,
+    _format: CaptureFormat,
+) -> Result<Vec<u8>, CoreError> {
+    Err(CoreError::Unsupported { op: "capture_window_encoded", needs: "ScreenCaptureKit (window capture)" })
+}
+
 pub fn capture_region_marked_jpeg(
     _rect: Option<(i32, i32, i32, i32)>,
     _marks_native: &[super::marks::Mark],

@@ -1331,6 +1331,7 @@ dependencies = [
  "ghost-linux",
  "ghost-macos",
  "image",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

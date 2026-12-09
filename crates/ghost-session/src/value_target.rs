@@ -66,12 +66,15 @@ pub(crate) fn pick_value_match(
 }
 
 /// How far past a label to look for its field.
+// Only the non-macOS `field_after_label` calls these (macOS has no whole-window walk yet).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const LABEL_REACH: usize = 8;
 
 /// The editable control a label stands for: the first editable element (that
 /// passes the role filter) among the elements following the label in tree
 /// order, `roles_after[0]` being the one right after it. Another text label
 /// first means the field belongs to that one, so the search stops.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn following_editable(
     roles_after: &[&str],
     role_filter: Option<&str>,

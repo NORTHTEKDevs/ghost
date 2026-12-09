@@ -882,12 +882,60 @@ mod platform {
     }
 
     /// (process group id, start time) of `pid`, from /proc/<pid>/stat.
+    #[cfg(target_os = "linux")]
     fn stat_fields(pid: u32) -> Option<(u32, u64)> {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         // Fields after the command name, which is in parentheses and may hold spaces.
         let rest = stat.rsplit_once(')')?.1;
         let f: Vec<&str> = rest.split_whitespace().collect();
         Some((f.get(2)?.parse().ok()?, f.get(19)?.parse().ok()?))
+    }
+
+    /// macOS has no /proc: (process group id, start time in microseconds
+    /// since the epoch) of `pid`, from `proc_pidinfo(PROC_PIDTBSDINFO)`.
+    /// Same contract as the Linux read: a start time that differs from the one
+    /// recorded at spawn means the pid was reused.
+    #[cfg(target_os = "macos")]
+    fn stat_fields(pid: u32) -> Option<(u32, u64)> {
+        // SAFETY: proc_bsdinfo is plain old data; all-zero is a valid value.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a valid, writable proc_bsdinfo of exactly `size` bytes.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        if got != size {
+            return None;
+        }
+        Some((info.pbi_pgid, info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec))
+    }
+
+    /// Every pid on the system (macOS), via `proc_listallpids`.
+    #[cfg(target_os = "macos")]
+    fn all_pids() -> Vec<u32> {
+        // SAFETY: a null buffer with size 0 asks for the byte count only.
+        let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        // Headroom: processes may start between the two calls.
+        let cap = n as usize + 64;
+        let mut pids = vec![0 as libc::c_int; cap];
+        // SAFETY: `pids` is writable for `cap * 4` bytes.
+        let got = unsafe {
+            libc::proc_listallpids(pids.as_mut_ptr().cast(), (cap * std::mem::size_of::<libc::c_int>()) as libc::c_int)
+        };
+        if got <= 0 {
+            return Vec::new();
+        }
+        pids.truncate(got as usize);
+        pids.into_iter().filter(|&p| p > 0).map(|p| p as u32).collect()
     }
 
     /// One read of the process table: each process's start time, and the
@@ -909,7 +957,17 @@ mod platform {
             t
         }
 
+        /// Read the whole process table once (macOS: `proc_listallpids`).
+        #[cfg(target_os = "macos")]
+        fn read() -> Self {
+            Self::from_rows(all_pids().into_iter().filter_map(|pid| {
+                let (pgid, start) = stat_fields(pid)?;
+                Some((pid, pgid, start))
+            }))
+        }
+
         /// Read all of /proc once.
+        #[cfg(target_os = "linux")]
         fn read() -> Self {
             let Ok(dir) = std::fs::read_dir("/proc") else { return Self::default() };
             Self::from_rows(dir.flatten().filter_map(|e| {
@@ -959,12 +1017,12 @@ mod platform {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn remember_for_test(pgid: u32, leader_start: u64) {
         GROUPS.lock().unwrap().0.push((pgid, leader_start));
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn remembered_for_test() -> usize {
         GROUPS.lock().unwrap().0.len()
     }
@@ -1178,13 +1236,13 @@ fn ended_by_stop_error() -> GhostError {
 /// Start one persistent driver process (PowerShell here, bash on Linux).
 /// Shared by `op=open` sessions and the warm spare.
 fn spawn_driver(cwd: Option<&str>) -> Result<ShellSession> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let mut command = {
         let mut c = Command::new("bash");
         c.args(["--noprofile", "--norc", "-c", BASH_DRIVER_SCRIPT]);
         c
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     let mut command = {
         let mut c = Command::new("powershell");
         c.args(["-NoProfile", "-NoLogo", "-NonInteractive", "-EncodedCommand"])
@@ -1254,7 +1312,7 @@ fn ps_encoded_command(script: &str) -> String {
 
 /// The persistent-session driver loop. Reads framed commands, runs them,
 /// prints a nonce-stamped sentinel after each.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 const DRIVER_SCRIPT: &str = r#"
 $ErrorActionPreference='Continue'
 $ProgressPreference='SilentlyContinue'
@@ -1284,7 +1342,7 @@ while($true){
 /// stderr merged, then writes the sentinel plus the exit code. Base64 framing is
 /// what makes this injection-safe: the command text never has to survive shell
 /// quoting on the way in.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const BASH_DRIVER_SCRIPT: &str = r#"
 while IFS= read -r line; do
   [ -z "$line" ] && continue
@@ -1299,11 +1357,11 @@ done
 
 /// The shell used when the caller does not name one.
 pub(crate) fn default_shell() -> &'static str {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         "bash"
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         "powershell"
     }
@@ -1448,7 +1506,7 @@ impl GhostSession {
         // installed). A spare that died is discarded; either way the next
         // spare is started before this command runs, so its warm-up overlaps
         // the agent's thinking instead of the agent's waiting.
-        if cfg!(not(target_os = "linux")) && shell == "powershell" && !warm_disabled() {
+        if cfg!(not(unix)) && shell == "powershell" && !warm_disabled() {
             let spare = self.shells.lock().unwrap().warm.take();
             self.replenish_warm();
             if let Some(mut sess) = spare {
@@ -2030,7 +2088,7 @@ fn build_oneshot(shell: &str, cmd: &str) -> Result<Command> {
             c
         }
         other => {
-            let supported = if cfg!(target_os = "linux") {
+            let supported = if cfg!(unix) {
                 "bash|sh|zsh|pwsh"
             } else {
                 "powershell|pwsh|cmd"
@@ -2927,7 +2985,7 @@ mod session_tests {
     }
 
     fn sleep_then_q() -> &'static str {
-        if cfg!(target_os = "linux") {
+        if cfg!(unix) {
             "sleep 0.3; echo q"
         } else {
             "Start-Sleep -Milliseconds 300; 'q'"
@@ -2935,7 +2993,7 @@ mod session_tests {
     }
 
     fn sleep_one_second() -> &'static str {
-        if cfg!(target_os = "linux") {
+        if cfg!(unix) {
             "sleep 1"
         } else {
             "Start-Sleep -Seconds 1"

@@ -23,8 +23,8 @@ mod engine {
     pub use ghost_core::*;
     #[cfg(target_os = "linux")]
     pub use ghost_linux::*;
-    #[cfg(target_os = "macos")]
-    pub use ghost_macos::*;
+    // macOS: the only call site (`system::dpi`) does not exist there, so the
+    // engine is not re-exported here; unused-import under -D warnings otherwise.
 }
 
 

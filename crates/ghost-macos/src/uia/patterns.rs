@@ -10,6 +10,22 @@
 use super::element::UiaElement;
 use crate::error::CoreError;
 
+/// Mirrors `ghost_core::uia::patterns::UIA_E_ELEMENTNOTAVAILABLE`. The shared
+/// session layer matches on it to detect a stale element; AX reports that as
+/// `kAXErrorInvalidUIElement`, so this value is never produced here, it only
+/// has to exist.
+pub const UIA_E_ELEMENTNOTAVAILABLE: u32 = 0x8004_0201;
+
+/// Identical to `ghost_core::uia::patterns::is_interactive_control`.
+pub fn is_interactive_control(control_type: u32) -> bool {
+    super::element::INTERACTIVE_ROLES.contains(&super::element::role_id_to_name(control_type))
+}
+
+/// Identical to `ghost_core::uia::patterns::role_name`.
+pub fn role_name(control_type: u32) -> &'static str {
+    super::element::role_id_to_name(control_type)
+}
+
 pub fn invoke(element: &UiaElement) -> Result<(), CoreError> {
     invoke_ex(element, true)
 }

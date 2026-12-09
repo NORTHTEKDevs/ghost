@@ -86,6 +86,10 @@ impl UiaTree {
         Err(CoreError::Unsupported { op: "collect_text", needs: "AXUIElementCopyAttributeValue" })
     }
 
+    pub fn collect_in_hwnd(&self, _hwnd: isize, _cap: usize) -> Result<Vec<UiaElement>, CoreError> {
+        Err(CoreError::Unsupported { op: "collect_in_hwnd", needs: "AXUIElementCopyAttributeValue" })
+    }
+
     pub fn element_from_point(&self, _x: i32, _y: i32) -> Result<Option<UiaElement>, CoreError> {
         Err(CoreError::Unsupported { op: "element_from_point", needs: "AXUIElementCopyElementAtPosition" })
     }
@@ -100,6 +104,7 @@ pub struct WindowInfo {
     pub state: &'static str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowState {
     Maximize,
     Minimize,
@@ -130,6 +135,25 @@ pub fn focus_window(_name: &str) -> Result<(), CoreError> {
 
 pub fn set_window_state(_name: &str, _state: WindowState) -> Result<(), CoreError> {
     Err(CoreError::Unsupported { op: "set_window_state", needs: "AXUIElementSetAttributeValue" })
+}
+
+/// macOS has no hidden-desktop / vanished-window concept for this to report.
+/// Mirrors the Linux engine, which also returns an empty list.
+pub fn list_hidden_windows() -> Result<Vec<WindowInfo>, CoreError> {
+    Ok(Vec::new())
+}
+
+/// Nothing is ever hidden by Ghost on macOS, so there is nothing to restore.
+pub fn restore_if_hidden(_hwnd: isize) -> bool {
+    false
+}
+
+pub fn set_window_state_hwnd(_hwnd: isize, _state: WindowState) -> Result<(), CoreError> {
+    Err(CoreError::Unsupported { op: "set_window_state_hwnd", needs: "AXUIElementSetAttributeValue" })
+}
+
+pub fn ensure_foreground(_hwnd: isize, _timeout_ms: u64) -> Result<bool, CoreError> {
+    Err(CoreError::Unsupported { op: "ensure_foreground", needs: "AXUIElementSetAttributeValue (kAXFrontmostAttribute)" })
 }
 
 pub fn focus_window_under_point(_x: i32, _y: i32) -> Result<bool, CoreError> {

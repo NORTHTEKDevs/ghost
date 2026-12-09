@@ -20,6 +20,12 @@ pub fn foreground_window() -> isize {
     0
 }
 
+/// Process id owning a window. `0` is the "unknown" sentinel (same as the
+/// Linux engine); the foreground guard that uses it is not enforced on macOS.
+pub fn window_pid(_hwnd: isize) -> u32 {
+    0
+}
+
 /// Always `None` (pointer position not knowable here) -- see the module docs.
 pub fn cursor_pos() -> Option<(i32, i32)> {
     None
