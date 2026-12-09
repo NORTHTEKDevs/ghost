@@ -10,6 +10,7 @@
 [![CI](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml/badge.svg)](https://github.com/NORTHTEKDevs/ghost/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/NORTHTEKDevs/ghost?color=0c7a5f&labelColor=1c1e21)](https://github.com/NORTHTEKDevs/ghost/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0c7a5f.svg?labelColor=1c1e21)](LICENSE)
+[![NORTHTEKDevs/ghost MCP server](https://glama.ai/mcp/servers/NORTHTEKDevs/ghost/badges/score.svg)](https://glama.ai/mcp/servers/NORTHTEKDevs/ghost)
 
 <p>
 <picture>
