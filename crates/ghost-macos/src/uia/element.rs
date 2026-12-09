@@ -1,19 +1,14 @@
 //! Element shapes and the role vocabulary.
 //!
-//! `role_id_to_name`, `is_editable_role` (in `patterns.rs`) and
-//! `INTERACTIVE_ROLES` are pure lookup tables -- no OS call, just data -- so
-//! they are ported for real, in the same UIA control-type-id numeric space
-//! Windows uses (`ghost-linux` makes the identical choice for AT-SPI roles,
-//! for the same reason: an agent's `role="button"` must mean the same thing
-//! on every platform). `UiaElement` itself cannot be ported for real: it
-//! wraps a live accessibility handle (`IUIAutomationElement` on Windows), and
-//! macOS has no such handle without AXUIElement. It is kept as an inert
-//! placeholder purely so the type exists for the type checker -- nothing in
-//! this crate ever constructs one (`UiaTree::find_by_name_fast` and friends
-//! all return `Err(Unsupported)` before they would need to), so its methods
-//! are unreachable in practice, not silently wrong.
+//! `role_id_to_name` and `INTERACTIVE_ROLES` are pure lookup tables, in the same
+//! UIA control-type-id numeric space Windows uses (`ghost-linux` makes the
+//! identical choice for AT-SPI roles): an agent's `role="button"` must mean the
+//! same thing on every platform. `UiaElement` wraps a live `AXUIElementRef`
+//! (see `ax.rs`); `ax_role_to_id` maps AX roles into that shared id space.
 
-#[derive(Debug, Clone)]
+use super::ax::Ax;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundingRect {
     pub left: i32,
     pub top: i32,
@@ -27,36 +22,113 @@ impl BoundingRect {
     }
 }
 
-/// Never constructed by real logic in this crate (every `UiaTree` query
-/// returns `Err` before it would need to) -- see the module docs. A plain
-/// public unit struct rather than a private-field placeholder, so the
-/// compile-time API-surface proof in `tests/api_surface.rs` can construct one
-/// to exercise `patterns::invoke`/`set_value`/etc without needing crate-internal
-/// access.
-#[derive(Debug, Default)]
-pub struct UiaElement;
+/// A live macOS Accessibility element (`AXUIElementRef`) plus the handle of the
+/// window it was found in. `UiaElement::default()` holds no element at all and
+/// behaves like the old inert placeholder: every query answers "nothing" and
+/// every action answers `Unsupported`, never a fabricated success.
+#[derive(Debug, Clone, Default)]
+pub struct UiaElement {
+    ax: Option<Ax>,
+    window: isize,
+}
+
+/// AX role (+ subrole) to the UIA control-type id space every engine shares, so
+/// `role="button"` means the same thing on every platform.
+pub fn ax_role_to_id(role: &str, subrole: Option<&str>) -> u32 {
+    match role {
+        "AXButton" => 50000,
+        "AXCheckBox" => 50002,
+        "AXComboBox" | "AXPopUpButton" => 50003,
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXSecureTextField" => 50004,
+        "AXLink" => 50005,
+        "AXImage" => 50006,
+        "AXList" => 50008,
+        "AXMenu" => 50009,
+        "AXMenuBar" => 50010,
+        "AXMenuItem" | "AXMenuBarItem" => 50011,
+        "AXProgressIndicator" | "AXBusyIndicator" => 50012,
+        "AXRadioButton" => 50013,
+        "AXScrollBar" => 50014,
+        "AXSlider" => 50015,
+        "AXIncrementor" => 50016,
+        "AXTabGroup" => 50018,
+        "AXStaticText" => 50020,
+        "AXToolbar" => 50021,
+        "AXOutline" => 50023,
+        "AXGroup" | "AXRadioGroup" => 50026,
+        "AXTable" => 50036,
+        "AXRow" => 50029,
+        "AXWebArea" => 50030,
+        "AXMenuButton" => 50031,
+        "AXWindow" => 50032,
+        "AXScrollArea" | "AXSplitGroup" | "AXSheet" | "AXDrawer" => 50033,
+        "AXColumn" => 50034,
+        "AXSplitter" => 50038,
+        _ => match subrole {
+            Some("AXTabButton") => 50019,
+            _ => 50025,
+        },
+    }
+}
 
 impl UiaElement {
+    pub fn from_ax(ax: Ax, window: isize) -> Self {
+        Self { ax: Some(ax), window }
+    }
+
+    pub fn ax(&self) -> Option<&Ax> {
+        self.ax.as_ref()
+    }
+
     pub fn name(&self) -> String {
-        String::new()
+        let Some(ax) = &self.ax else { return String::new() };
+        for attr in ["AXTitle", "AXDescription"] {
+            if let Some(s) = ax.string_attr(attr).filter(|s| !s.is_empty()) {
+                return s;
+            }
+        }
+        // Static text is named by what it says.
+        if ax.string_attr("AXRole").as_deref() == Some("AXStaticText") {
+            if let Some(s) = ax.string_attr("AXValue").filter(|s| !s.is_empty()) {
+                return s;
+            }
+        }
+        if let Some(s) = ax.element_attr("AXTitleUIElement").and_then(|t| t.string_attr("AXValue")).filter(|s| !s.is_empty()) {
+            return s;
+        }
+        // Unlabeled window chrome: name the traffic lights by their subrole.
+        match ax.string_attr("AXSubrole").as_deref() {
+            Some("AXCloseButton") => "Close".into(),
+            Some("AXMinimizeButton") => "Minimize".into(),
+            Some("AXZoomButton") => "Zoom".into(),
+            _ => String::new(),
+        }
     }
 
     pub fn control_type(&self) -> u32 {
-        0
+        let Some(ax) = &self.ax else { return 0 };
+        let role = ax.string_attr("AXRole").unwrap_or_default();
+        ax_role_to_id(&role, ax.string_attr("AXSubrole").as_deref())
+    }
+
+    pub fn role_name(&self) -> &'static str {
+        role_id_to_name(self.control_type())
     }
 
     pub fn bounding_rect(&self) -> Option<BoundingRect> {
-        None
+        let (left, top, right, bottom) = self.ax.as_ref()?.frame()?;
+        Some(BoundingRect { left, top, right, bottom })
     }
 
     pub fn is_enabled(&self) -> bool {
-        false
+        self.is_enabled_checked().unwrap_or(false)
     }
 
-    /// Unknown: there is no AXUIElement implementation yet, so an action is
-    /// not refused as "disabled" and reports the real `Unsupported` instead.
+    /// `Some(false)` only when AX says `AXEnabled` is false; elements that do not
+    /// report it are enabled, as on the other engines. `None` = no element.
     pub fn is_enabled_checked(&self) -> Option<bool> {
-        None
+        let ax = self.ax.as_ref()?;
+        Some(ax.bool_attr("AXEnabled").unwrap_or(true))
     }
 
     pub fn is_offscreen(&self) -> bool {
@@ -64,26 +136,44 @@ impl UiaElement {
     }
 
     /// No-op success, mirroring the Windows implementation's own
-    /// "unsupported pattern -> Ok, caller proceeds regardless" contract --
-    /// not a new leniency invented for macOS.
+    /// "unsupported pattern -> Ok, caller proceeds regardless" contract.
     pub fn scroll_into_view(&self) -> Result<(), crate::error::CoreError> {
         Ok(())
     }
 
     pub fn set_focus(&self) -> Result<(), crate::error::CoreError> {
-        Err(crate::error::CoreError::Unsupported { op: "set_focus", needs: "AXUIElementSetAttributeValue" })
+        let Some(ax) = &self.ax else {
+            return Err(crate::error::CoreError::Unsupported { op: "set_focus", needs: "a live AXUIElement" });
+        };
+        ax.set_bool("AXFocused", true).map_err(|e| super::ax::ax_error(e, "set_focus (AXFocused)"))
     }
 
     pub fn native_window_handle(&self) -> isize {
-        0
+        self.window
     }
 
     pub fn get_text(&self) -> String {
-        String::new()
+        self.value_text().unwrap_or_else(|| self.name())
     }
 
+    /// The element's `AXValue` read as text (text fields, text areas, checkbox
+    /// and slider state). `None` when it has none.
     pub fn value_text(&self) -> Option<String> {
-        None
+        let v = self.ax.as_ref()?.attr("AXValue").ok().flatten()?;
+        super::ax::cf_to_string(&v)
+    }
+
+    pub fn descriptor(&self) -> ElementDescriptor {
+        let r = self.bounding_rect().unwrap_or(BoundingRect { left: 0, top: 0, right: 0, bottom: 0 });
+        ElementDescriptor {
+            name: self.name(),
+            role: self.role_name().to_string(),
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+            enabled: self.is_enabled(),
+        }
     }
 }
 

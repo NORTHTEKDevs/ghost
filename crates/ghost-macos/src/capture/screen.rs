@@ -1,7 +1,8 @@
 //! Whole-frame/region capture and encoding.
 //!
-//! Every function that would actually grab pixels needs ScreenCaptureKit --
-//! out of scope -- and honestly refuses. `crop_rgba` is pure buffer slicing
+//! Whole-display and region capture are real (CoreGraphics, see `display.rs`;
+//! Screen Recording permission required). Per-window capture and marked
+//! captures need ScreenCaptureKit and still honestly refuse. `crop_rgba` is pure buffer slicing
 //! over an already-captured frame (no OS call), so it is ported verbatim;
 //! it is what `ghost-session/src/session.rs` calls directly
 //! (`crate::engine::capture::screen::crop_rgba`) to re-crop a cached frame on
@@ -18,15 +19,45 @@ pub enum CaptureFormat {
 }
 
 pub fn capture_screen() -> Result<Vec<u8>, CoreError> {
-    Err(CoreError::Unsupported { op: "capture_screen", needs: "ScreenCaptureKit" })
+    capture_screen_region(None, None, CaptureFormat::Png)
 }
 
+/// Capture `rect` (screen points, `None` = main display), optionally downscale
+/// so the long edge is at most `max_dim`, and encode. Needs the Screen
+/// Recording permission to show anything but the wallpaper (see `display.rs`).
 pub fn capture_screen_region(
-    _rect: Option<(i32, i32, i32, i32)>,
-    _max_dim: Option<u32>,
-    _format: CaptureFormat,
+    rect: Option<(i32, i32, i32, i32)>,
+    max_dim: Option<u32>,
+    format: CaptureFormat,
 ) -> Result<Vec<u8>, CoreError> {
-    Err(CoreError::Unsupported { op: "capture_screen_region", needs: "ScreenCaptureKit" })
+    use image::{codecs::jpeg::JpegEncoder, codecs::png::PngEncoder, imageops, ImageEncoder, RgbaImage};
+    let (rgba, w, h) = super::display::grab_region_rgba(rect)?;
+    let mut img = RgbaImage::from_raw(w as u32, h as u32, rgba)
+        .ok_or_else(|| CoreError::CaptureFailed("pixel buffer does not match its dimensions".into()))?;
+    if let Some(m) = max_dim {
+        let long = img.width().max(img.height());
+        if m > 0 && long > m {
+            let s = m as f64 / long as f64;
+            img = imageops::resize(
+                &img,
+                ((img.width() as f64 * s).round() as u32).max(1),
+                ((img.height() as f64 * s).round() as u32).max(1),
+                imageops::FilterType::Triangle,
+            );
+        }
+    }
+    let mut out = Vec::new();
+    let enc_err = |e: image::ImageError| CoreError::CaptureFailed(format!("encode: {e}"));
+    match format {
+        CaptureFormat::Png => PngEncoder::new(&mut out)
+            .write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)
+            .map_err(enc_err)?,
+        CaptureFormat::Jpeg(q) => {
+            let rgb = image::DynamicImage::ImageRgba8(img).to_rgb8();
+            JpegEncoder::new_with_quality(&mut out, q).encode_image(&rgb).map_err(enc_err)?
+        }
+    }
+    Ok(out)
 }
 
 pub fn capture_window_printwindow(_hwnd_raw: isize) -> Result<(Vec<u8>, usize, usize), CoreError> {
@@ -74,8 +105,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capture_screen_fails_honestly() {
-        assert!(matches!(capture_screen(), Err(CoreError::Unsupported { .. })));
+    fn window_capture_still_refuses_honestly() {
+        assert!(matches!(capture_window_printwindow(1), Err(CoreError::Unsupported { .. })));
     }
 
     #[test]

@@ -147,11 +147,25 @@ pub fn capabilities_for(platform: Platform) -> Capabilities {
             supported: all_features(),
             status: "full and verified (ghost-core/ghost-session over Win32 UIA + window messages)",
         },
+        // First slice, verified live on one real Mac (macOS 26.6.2, Apple Silicon)
+        // by crates/ghost-macos/tests/live_ax.rs against an AppKit test app:
+        // AXUIElement discovery, AXPress / AXValue acts with a re-read verify,
+        // acting on a window that is not frontmost without moving the
+        // foreground or the pointer, and CoreGraphics display capture. Not
+        // claimed: key input (CGEvent), edit shortcuts, vision grounding, and
+        // anything about apps other than that one test app.
         Platform::MacOS => Capabilities {
             platform,
-            functional: false,
-            supported: vec![],
-            status: "scaffold — native backend (Accessibility/AXUIElement + CGEvent + ScreenCaptureKit) not yet implemented/verified",
+            functional: true,
+            supported: vec![
+                Feature::ElementDiscovery,
+                Feature::Act,
+                Feature::PerActionVerify,
+                Feature::BackgroundDispatch,
+                Feature::StructuredSnapshot,
+                Feature::Screenshot,
+            ],
+            status: "partial: AXUIElement discovery/act/verify + display capture verified live on one AppKit app; CGEvent input, window capture, OCR not implemented",
         },
         // Verified on real Linux, not asserted: the live AT-SPI suite
         // (crates/ghost-linux/tests/live_atspi.rs) runs in CI against a real GTK
@@ -213,11 +227,22 @@ mod tests {
     }
 
     #[test]
-    fn macos_is_still_a_scaffold() {
-        // No Mac has been in the loop, so nothing may be claimed for it.
+    fn macos_claims_only_what_the_live_suite_verifies() {
+        // crates/ghost-macos/tests/live_ax.rs proves discovery, act, per-action
+        // verify, background dispatch and display capture on one AppKit app.
+        // Key input, edit shortcuts and vision grounding are NOT implemented
+        // there, so claiming them would be the unearned "it works" this model
+        // exists to prevent.
         let caps = capabilities_for(Platform::MacOS);
-        assert!(!caps.functional);
-        assert!(caps.supported.is_empty());
+        assert!(caps.functional);
+        assert!(caps.supports(Feature::ElementDiscovery));
+        assert!(caps.supports(Feature::Act));
+        assert!(caps.supports(Feature::PerActionVerify));
+        assert!(caps.supports(Feature::BackgroundDispatch));
+        assert!(caps.supports(Feature::Screenshot));
+        assert!(!caps.supports(Feature::KeyInput));
+        assert!(!caps.supports(Feature::EditShortcuts));
+        assert!(!caps.supports(Feature::VisionGrounding));
     }
 
     #[test]

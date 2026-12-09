@@ -8,32 +8,30 @@
 //! so `ghost-session`, `ghost-cli`, `ghost-mcp` and `ghost-http` compile on
 //! macOS instead of failing on an empty `engine` module.
 //!
-//! **What this is not**: a native macOS automation backend. That needs
-//! AXUIElement (element discovery/act), CGEvent (keyboard/mouse), and
-//! ScreenCaptureKit (capture) -- all C/Objective-C FFI, multi-week work, and
-//! explicitly out of scope here (see `crates/ghost-platform/src/macos.rs` for
-//! the implementation map when someone picks that up).
+//! **What is real now (first slice, verified live -- see `MACOS-REPORT.md`)**:
+//! element discovery through the Accessibility API (`uia::ax`: `AXUIElement`
+//! windows, children, role/title/value/frame), `AXPress` and `AXValue` writes
+//! (`uia::patterns`), window listing/focus/state, foreground/cursor/rect
+//! queries, and whole-display capture through CoreGraphics. The session layer's
+//! own act-then-verify (re-read the control, diff the screen) runs on top of
+//! them unchanged.
 //!
-//! **What this is**: every function ghost-session/-cli/-mcp/-http actually
-//! call, with the exact signatures those call sites need, split into two
-//! honest categories:
+//! **What is still not implemented** and returns
+//! `Err(CoreError::Unsupported { .. })` -- never `Ok(())`, never a default
+//! struct dressed up as a result: CGEvent keyboard and mouse input, the
+//! clipboard, per-window capture (ScreenCaptureKit), marked captures, OCR
+//! (Vision.framework), and `AXObserver` events (so `EventBus` never fires and
+//! callers fall back to polling, as on Linux). See `docs/macos-build.md` and
+//! `crates/ghost-platform/src/macos.rs` for the map.
 //!
-//! 1. Logic that has zero OS dependency -- role-id lookup tables, the
-//!    emergency-stop flag, screen-delta math over already-captured pixels,
-//!    RGBA cropping, key-name parsing -- is ported for REAL. It works today,
-//!    not just "will work once someone writes the backend."
-//! 2. Anything that would need AXUIElement/CGEvent/ScreenCaptureKit returns
-//!    `Err(CoreError::Unsupported { .. })`. Never `Ok(())`, never a default
-//!    struct dressed up as a result -- this crate's whole reason to exist is
-//!    that Ghost does not claim work it did not do. See `error.rs`.
+//! **Permissions** (macOS attaches them to the app that launched the process,
+//! not to the `ghost` binary): Accessibility for everything under `uia`;
+//! Screen Recording for `capture` (without it macOS silently returns wallpaper
+//! only). Ghost never tries to bypass either; `ghost doctor` reports both.
 //!
-//! The practical upshot for `GhostSession::new()`: COM/UIA init and the
-//! emergency-stop flag are real no-cost setup, so the session constructs
-//! successfully and CDP browser automation (`ghost-browser`, no OS
-//! dependency at all) and `ghost_shell` (gated only on
-//! `input::hotkey::is_stopped()`, now real) both work. Desktop element
-//! discovery, click/type, screenshots and window management do not, and say
-//! so on every call.
+//! The practical upshot for `GhostSession::new()`: setup needs no permission,
+//! so the session constructs and CDP browser automation (`ghost-browser`) and
+//! `ghost_shell` work regardless of grants.
 #![cfg(target_os = "macos")]
 
 pub mod capture;

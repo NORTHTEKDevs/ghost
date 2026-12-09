@@ -198,7 +198,7 @@ fn uia_surface_matches_session_rs_call_sites() {
     // element.rs (ghost-session) calls these directly on `UiaElement`:
     // patterns::invoke(&self.inner), patterns::set_value(&self.inner, value),
     // patterns::get_selection(&self.inner), plus the _ex variants.
-    let el = uia::UiaElement;
+    let el = uia::UiaElement::default();
     let _: Result<(), CoreError> = patterns::invoke(&el);
     let _: Result<(), CoreError> = patterns::invoke_ex(&el, false);
     let _: Result<String, CoreError> = patterns::get_selection(&el);

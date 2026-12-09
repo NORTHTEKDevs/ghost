@@ -1,3 +1,4 @@
+pub mod display;
 pub mod idle;
 pub mod marks;
 pub mod screen;

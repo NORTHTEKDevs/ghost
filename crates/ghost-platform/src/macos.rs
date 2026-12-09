@@ -1,4 +1,9 @@
-//! macOS backend — SCAFFOLD (not yet functional).
+//! macOS backend descriptor. The native engine lives in `crates/ghost-macos`;
+//! its first slice (AXUIElement discovery/act/verify, display capture) is
+//! verified live — see `MACOS-REPORT.md`. What follows is the original
+//! implementation map, kept as the map of what is still left.
+//!
+//! (Original header: SCAFFOLD, not yet functional.)
 //!
 //! This compiles as an inert placeholder so the three-version architecture is
 //! real and `ghost-platform` builds on macOS. The native engine must be
@@ -37,6 +42,6 @@ impl Backend for MacBackend {
         Platform::MacOS
     }
     fn capabilities(&self) -> Capabilities {
-        capabilities_for(Platform::MacOS) // functional: false until built on-device
+        capabilities_for(Platform::MacOS) // partial: see capabilities_for
     }
 }

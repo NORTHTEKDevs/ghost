@@ -388,7 +388,41 @@ fn capture_probe() -> Result<usize, String> {
     crate::engine::capture::capture_screen().map(|b| b.len()).map_err(|e| e.to_string())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn run_checks() -> Vec<Check> {
+    use ghost_macos::{capture::display::screen_capture_trusted, uia::ax::is_trusted};
+    let mut out = Vec::new();
+    out.push(Check::new(
+        "platform",
+        Status::Warn,
+        "macOS engine is a first slice: AXUIElement discovery/act/verify and display capture; \
+         keyboard/mouse input, clipboard, window capture and OCR are not implemented (see MACOS-REPORT.md)",
+    ));
+    // The grant belongs to the app that launched this process (terminal / MCP host).
+    out.push(if is_trusted() {
+        Check::new("accessibility", Status::Pass, "this process's launching app is trusted for Accessibility")
+    } else {
+        Check::new(
+            "accessibility",
+            Status::Fail,
+            "not trusted: desktop discovery and actions will fail with kAXErrorAPIDisabled. Grant Accessibility to \
+             the app that launched ghost (System Settings > Privacy & Security > Accessibility), then restart it",
+        )
+    });
+    out.push(if screen_capture_trusted() {
+        Check::new("screen recording", Status::Pass, "granted: screenshots and screen-delta verification see real windows")
+    } else {
+        Check::new(
+            "screen recording",
+            Status::Warn,
+            "not granted: macOS returns wallpaper only, so screenshots and screen-delta verification are blind. \
+             Grant it in System Settings > Privacy & Security > Screen & System Audio Recording",
+        )
+    });
+    out
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn run_checks() -> Vec<Check> {
     vec![Check::new(
         "platform",

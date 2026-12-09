@@ -83,9 +83,9 @@ pub fn compute_verification(
 }
 
 /// Capture a raw RGBA snapshot of `rect` (or the full screen if `None`).
-/// Needs ScreenCaptureKit -- out of scope here.
-pub fn capture_region_raw(_rect: Option<(i32, i32, i32, i32)>) -> Result<(Vec<u8>, usize, usize), CoreError> {
-    Err(CoreError::Unsupported { op: "capture_region_raw", needs: "ScreenCaptureKit" })
+/// CoreGraphics display capture; needs the Screen Recording permission.
+pub fn capture_region_raw(rect: Option<(i32, i32, i32, i32)>) -> Result<(Vec<u8>, usize, usize), CoreError> {
+    super::display::grab_region_rgba(rect)
 }
 
 #[cfg(test)]
@@ -111,11 +111,6 @@ mod tests {
         let v = compute_verification(&before, &after, 64, 64, true);
         assert!(v.changed);
         assert!(v.delta_score > 0.0);
-    }
-
-    #[test]
-    fn capture_region_raw_fails_honestly() {
-        assert!(matches!(capture_region_raw(None), Err(CoreError::Unsupported { .. })));
     }
 
     #[test]

@@ -1,40 +1,36 @@
-//! Foreground window / cursor / window-rect queries.
-//!
-//! All four functions need a real window-server query (AXUIElement for
-//! window rects, `CGEventGetLocation`/`NSEvent.mouseLocation` for the
-//! cursor) -- out of scope. None of these four are allowed to return
-//! `Result` though (`foreground_window` returns a bare `isize`, matching the
-//! Windows/Linux signatures ghost-session calls unconditionally), so the
-//! honest answer has to fit the existing type. It does: this codebase
-//! already defines `0` as the window-handle "none" sentinel ("Window handles
-//! are `isize` on both platforms (`0` means none)" -- `ghost-session/src/engine.rs`)
-//! and `None` as the pointer-position "not knowable on this platform"
-//! sentinel (`ghost-session/src/session.rs`'s own doc comment on
-//! `cursor_unchanged`). Returning those sentinels here is not a fabricated
-//! answer dressed as data -- it is the exact vocabulary this codebase already
-//! uses for "I cannot report this," and every caller (e.g. `hwnd == 0 ->
-//! WindowGone`) already handles it correctly.
+//! Foreground window / cursor / window-rect queries, from the Accessibility API
+//! and CoreGraphics. Where the answer cannot be known (no Accessibility grant,
+//! no such window) the codebase's own "none" sentinels are returned: `0` for a
+//! window handle, `None` for a position or rect -- the callers already treat
+//! those as "cannot report this" (e.g. `hwnd == 0 -> WindowGone`).
 
-/// Always `0` (no foreground window known) -- see the module docs.
+use crate::uia::ax;
+
+/// The focused window's handle, or `0` when none is known (including: this
+/// process has no Accessibility grant).
 pub fn foreground_window() -> isize {
-    0
+    ax::focused_window().ok().flatten().map(|w| ax::intern_window(&w)).unwrap_or(0)
 }
 
-/// Process id owning a window. `0` is the "unknown" sentinel (same as the
-/// Linux engine); the foreground guard that uses it is not enforced on macOS.
-pub fn window_pid(_hwnd: isize) -> u32 {
-    0
-}
-
-/// Always `None` (pointer position not knowable here) -- see the module docs.
+/// The real pointer position in screen points, from a CGEvent query (needs no
+/// permission).
 pub fn cursor_pos() -> Option<(i32, i32)> {
-    None
+    use core_graphics::event::CGEvent;
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    let src = CGEventSource::new(CGEventSourceStateID::HIDSystemState).ok()?;
+    let p = CGEvent::new(src).ok()?.location();
+    Some((p.x as i32, p.y as i32))
 }
 
-/// Always `None`. Also correctly returns `None` for the `hwnd == 0` case via
-/// `foreground_window_rect`, matching the Windows engine's own short-circuit.
-pub fn window_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-    None
+/// Process id owning a window; `0` when the handle is unknown.
+pub fn window_pid(hwnd: isize) -> u32 {
+    ax::resolve_window(hwnd).and_then(|w| w.pid()).unwrap_or(0)
+}
+
+/// `(left, top, right, bottom)` of a window in screen points; `None` for `0`
+/// or a handle that no longer resolves.
+pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    ax::resolve_window(hwnd)?.frame()
 }
 
 pub fn foreground_window_rect() -> Option<(i32, i32, i32, i32)> {
@@ -46,12 +42,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn foreground_window_is_the_none_sentinel() {
-        assert_eq!(foreground_window(), 0);
+    fn handle_zero_is_the_none_sentinel() {
+        assert_eq!(window_rect(0), None);
+        assert_eq!(window_pid(0), 0);
     }
 
     #[test]
-    fn cursor_pos_is_unknown_not_a_fabricated_origin() {
-        assert_eq!(cursor_pos(), None);
+    fn cursor_pos_reports_a_real_position() {
+        // CGEvent location needs no permission, so this must be Some on a Mac.
+        assert!(cursor_pos().is_some());
     }
 }

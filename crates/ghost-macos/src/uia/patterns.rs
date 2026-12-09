@@ -1,11 +1,9 @@
 //! Element actions (invoke/set-value/selection).
 //!
-//! On Windows these call UIA patterns (`IUIAutomationInvokePattern`, etc.) on
-//! a live `IUIAutomationElement`, with a coordinate-click/keyboard fallback
-//! when a pattern is missing. macOS has no live element handle here at all
-//! (see `element.rs`) and no pattern equivalent without AXUIElement, so every
-//! action honestly refuses. `is_editable_role` is pure data (delegates to
-//! `element::role_id_to_name`) and is ported for real.
+//! On Windows these call UIA patterns (`IUIAutomationInvokePattern`, etc.). On
+//! macOS the analogues are `AXPress` (invoke) and a settable `AXValue`
+//! (set-value); both are background-safe. Anything an element does not expose
+//! is an explicit `Unsupported`, never a pretend success.
 
 use super::element::UiaElement;
 use crate::error::CoreError;
@@ -30,20 +28,47 @@ pub fn invoke(element: &UiaElement) -> Result<(), CoreError> {
     invoke_ex(element, true)
 }
 
-pub fn invoke_ex(_element: &UiaElement, _allow_fallback: bool) -> Result<(), CoreError> {
-    Err(CoreError::Unsupported { op: "invoke", needs: "AXUIElementPerformAction" })
+/// `AXPress`. If the element has no press action there is no honest background
+/// substitute here (a synthesized CGEvent click would move the user's real
+/// pointer), so that is an explicit `Unsupported`, whatever `allow_fallback`.
+pub fn invoke_ex(element: &UiaElement, _allow_fallback: bool) -> Result<(), CoreError> {
+    let ax = live(element, "invoke")?;
+    match ax.perform("AXPress") {
+        Ok(()) => Ok(()),
+        Err(super::ax::AX_ACTION_UNSUPPORTED) => Err(CoreError::Unsupported {
+            op: "invoke",
+            needs: "an element exposing AXPress (this one does not; CGEvent click fallback is not implemented)",
+        }),
+        Err(e) => Err(super::ax::ax_error(e, "AXUIElementPerformAction(AXPress)")),
+    }
 }
 
-pub fn get_selection(_element: &UiaElement) -> Result<String, CoreError> {
-    Err(CoreError::Unsupported { op: "get_selection", needs: "AXUIElementCopyAttributeValue" })
+pub fn get_selection(element: &UiaElement) -> Result<String, CoreError> {
+    let ax = live(element, "get_selection")?;
+    Ok(ax.string_attr("AXSelectedText").unwrap_or_default())
 }
 
 pub fn set_value(element: &UiaElement, value: &str) -> Result<(), CoreError> {
     set_value_ex(element, value, true)
 }
 
-pub fn set_value_ex(_element: &UiaElement, _value: &str, _allow_fallback: bool) -> Result<(), CoreError> {
-    Err(CoreError::Unsupported { op: "set_value", needs: "AXUIElementSetAttributeValue" })
+/// `AXUIElementSetAttributeValue(kAXValueAttribute)`: background-safe (no focus
+/// change, no real keystrokes). `Ok` means the OS accepted the write -- NOT that
+/// the control now shows it; the caller must re-read (`value_text`) to verify,
+/// which is exactly what ghost-session's act-then-verify does.
+pub fn set_value_ex(element: &UiaElement, value: &str, _allow_fallback: bool) -> Result<(), CoreError> {
+    let ax = live(element, "set_value")?;
+    if !ax.is_settable("AXValue") {
+        return Err(CoreError::Unsupported {
+            op: "set_value",
+            needs: "an element whose AXValue is settable (this one is read-only; CGEvent typing fallback is not implemented)",
+        });
+    }
+    ax.set_string("AXValue", value).map_err(|e| super::ax::ax_error(e, "AXUIElementSetAttributeValue(AXValue)"))
+}
+
+fn live<'a>(element: &'a UiaElement, op: &'static str) -> Result<&'a super::ax::Ax, CoreError> {
+    element.ax().ok_or(CoreError::Unsupported { op, needs: "a live AXUIElement (this handle holds none)" })
 }
 
 /// True for roles that accept typed text. Pure data -- see the module docs.
