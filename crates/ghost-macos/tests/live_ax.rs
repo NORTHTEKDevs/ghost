@@ -1,20 +1,19 @@
-//! LIVE macOS Accessibility tests. They drive a real app on the real desktop,
-//! so they are `#[ignore]`d: run them on purpose, on a Mac, with
+//! Live macOS Accessibility tests against a real AppKit application.
 //!
-//!     cargo test -p ghost-macos --test live_ax -- --ignored --nocapture --test-threads=1
+//! These are `#[ignore]`d so a normal `cargo test` stays fast and desktop-free.
+//! Run them on a Mac, in a desktop session:
+//! `cargo test -p ghost-macos --test live_ax -- --ignored --nocapture --test-threads=1`
 //!
-//! Permissions (macOS attaches them to the *responsible app* -- the terminal or
-//! MCP host that launched `cargo`, not to the test binary):
-//! * Accessibility: required for every test here (System Settings > Privacy &
-//!   Security > Accessibility).
-//! * Screen Recording: required only for `live_screenshot`.
+//! macOS attaches the permissions to the app that launched `cargo` (the
+//! terminal or MCP host), not to the test binary. Accessibility is required by
+//! every test here; Screen Recording only by [`captures_the_screen`]. Without
+//! Accessibility the tests fail with the OS's own `kAXErrorAPIDisabled`.
 //!
-//! Without Accessibility the tests FAIL LOUDLY with the OS's own error
-//! (kAXErrorAPIDisabled); nothing here tries to get around TCC.
-//!
-//! The target is `testapp/InvoiceApp.swift`, a tiny AppKit app that mirrors the
-//! README demo (Invoice field, Approve button, "Approval status"). It is compiled with
-//! `swiftc` into a temp dir. Set GHOST_LIVE_N to change the iteration count.
+//! The target is `testapp/InvoiceApp.swift`, a small AppKit app that mirrors the
+//! README demo: an Invoice field, an Approve button and an "Approval status"
+//! label. The tests compile it with `swiftc`; set `GHOST_LIVE_APP` to use a
+//! prebuilt binary and `GHOST_LIVE_N` to change the iteration count.
+
 #![cfg(target_os = "macos")]
 
 use ghost_macos::system::{cursor_pos, foreground_window};
@@ -42,7 +41,13 @@ fn build_app() -> std::path::PathBuf {
     }
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testapp/InvoiceApp.swift");
     let out = std::env::temp_dir().join("ghost-macos-InvoiceApp");
-    let st = Command::new("swiftc").arg("-O").arg(&src).arg("-o").arg(&out).status().expect("swiftc (Xcode) is required");
+    let st = Command::new("swiftc")
+        .arg("-O")
+        .arg(&src)
+        .arg("-o")
+        .arg(&out)
+        .status()
+        .expect("swiftc (Xcode) is required");
     assert!(st.success(), "swiftc failed");
     out
 }
@@ -106,22 +111,25 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
 }
 
 #[test]
-#[ignore = "live: needs Accessibility permission and a GUI session"]
-fn live_discover_act_verify() {
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn discovers_acts_and_verifies_on_an_appkit_app() {
     let n: usize = std::env::var("GHOST_LIVE_N").ok().and_then(|s| s.parse().ok()).unwrap_or(10);
     let app = launch();
 
-    // 1. discovery: the same ElementDescriptor shape as the other engines.
+    // Discovery returns the same ElementDescriptor shape as the other engines.
     let tree = UiaTree::new().unwrap();
     let described = tree.describe_screen(Some("Invoice Approval")).unwrap();
     println!("LIVE describe: {} interactive elements", described.len());
     for d in &described {
-        println!("LIVE   role={:<8} name={:<10} rect=({},{},{},{}) enabled={}", d.role, d.name, d.left, d.top, d.right, d.bottom, d.enabled);
+        println!(
+            "LIVE   role={:<8} name={:<10} rect=({},{},{},{}) enabled={}",
+            d.role, d.name, d.left, d.top, d.right, d.bottom, d.enabled
+        );
     }
     assert!(described.iter().any(|d| d.role == "edit" && d.name == "Invoice"));
     assert!(described.iter().any(|d| d.role == "button" && d.name == "Approve"));
 
-    // 2. act + verify, N times, with focus/cursor bookkeeping.
+    // Act and verify N times, watching the foreground window and the pointer.
     let (fg0, cur0) = (foreground_window(), cursor_pos());
     let (mut t_type, mut t_press) = (Vec::new(), Vec::new());
     let (mut ok_type, mut ok_press) = (0, 0);
@@ -137,37 +145,48 @@ fn live_discover_act_verify() {
             ok_press += 1;
         }
         t_press.push(ms(t.elapsed()));
-        // reset the Status so the next press cannot be satisfied by a stale value
+        // Reset the status so the next press cannot be satisfied by a stale value.
         let _ = patterns::set_value(&find(&app, "Invoice", "edit"), "");
         let _ = patterns::invoke(&find(&app, "Approve", "button"));
     }
     let (fg1, cur1) = (foreground_window(), cursor_pos());
-    println!("LIVE type  verified {ok_type}/{n}  median {:.1} ms  p95 {:.1} ms", pct(&mut t_type.clone(), 0.5), pct(&mut t_type, 0.95));
-    println!("LIVE press verified {ok_press}/{n}  median {:.1} ms  p95 {:.1} ms", pct(&mut t_press.clone(), 0.5), pct(&mut t_press, 0.95));
+    println!(
+        "LIVE type  verified {ok_type}/{n}  median {:.1} ms  p95 {:.1} ms",
+        pct(&mut t_type.clone(), 0.5),
+        pct(&mut t_type, 0.95)
+    );
+    println!(
+        "LIVE press verified {ok_press}/{n}  median {:.1} ms  p95 {:.1} ms",
+        pct(&mut t_press.clone(), 0.5),
+        pct(&mut t_press, 0.95)
+    );
     println!("LIVE foreground unchanged: {}  cursor unchanged: {}", fg0 == fg1, cur0 == cur1);
     assert_eq!(ok_type, n);
     assert_eq!(ok_press, n);
     assert_eq!(cur0, cur1, "an AX action must not move the user's real pointer");
 
-    // 3. negative controls: the verifier must NOT rubber-stamp.
-    //    (a) Approve with an empty invoice: the app shows an error, so "Approved" must come back false.
+    // Negative controls: the verifier must not rubber-stamp a failure. Approving
+    // an empty invoice makes the app show an error, so "Approved" must come back false.
     patterns::set_value(&find(&app, "Invoice", "edit"), "").unwrap();
     let claimed = press_verified(&app, "Approved").unwrap();
-    println!("LIVE negative (press with empty invoice) verified={claimed}  Status now: {:?}", reread(&app, "Approval status", "text"));
+    println!(
+        "LIVE negative (press with empty invoice) verified={claimed}  status now: {:?}",
+        reread(&app, "Approval status", "text")
+    );
     assert!(!claimed, "verifier claimed success for an action that failed");
-    //    (b) writing to a read-only field must be an error, never Ok.
+    // Writing to a read-only field must be an error, never Ok.
     let r = patterns::set_value(&find(&app, "Approval status", "text"), "Approved");
-    println!("LIVE negative (set_value on read-only Status) -> {}", r.as_ref().map(|_| "Ok (BAD)".to_string()).unwrap_or_else(|e| e.to_string()));
+    println!("LIVE negative (set_value on a read-only label): {:?}", r.as_ref().map_err(|e| e.to_string()));
     assert!(r.is_err());
     assert_ne!(reread(&app, "Approval status", "text"), "Approved");
 }
 
 #[test]
-#[ignore = "live: needs Accessibility + Screen Recording permission"]
-fn live_screenshot() {
+#[ignore = "live: needs the Accessibility and Screen Recording permissions"]
+fn captures_the_screen() {
     assert!(
         ghost_macos::capture::display::screen_capture_trusted(),
-        "Screen Recording is not granted to the launching app; without it macOS returns wallpaper only"
+        "Screen Recording is not granted to the launching app, so macOS would return wallpaper only"
     );
     let t = Instant::now();
     let png = ghost_macos::capture::capture_screen().expect("capture_screen");
@@ -175,11 +194,11 @@ fn live_screenshot() {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
 }
 
-/// BackgroundDispatch: act on a window that is NOT frontmost and check the
-/// user's foreground window and real pointer did not move.
+/// Act on a window that is not frontmost and check that the user's foreground
+/// window and real pointer did not move.
 #[test]
-#[ignore = "live: needs Accessibility permission and a GUI session"]
-fn live_background_dispatch() {
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn acts_on_a_background_window_without_moving_the_foreground() {
     let a = launch(); // activates itself
     let b = launch(); // activates itself too, so `b` is now frontmost and `a` is behind it
     std::thread::sleep(Duration::from_millis(500));
@@ -202,19 +221,22 @@ fn live_background_dispatch() {
     assert_eq!(cur0, cur1);
 }
 
-/// `find_by_name_fast` must look in the foreground window first and never
-/// touch other apps when it finds the target there. Proof: freeze a background
-/// copy of the app (SIGSTOP). A full walk has to ask the frozen app for its
-/// windows and waits out the 1.5 s AX messaging timeout; the foreground-first
-/// path returns without ever talking to it.
+/// `find_by_name_fast` must look in the foreground window first and not touch
+/// other apps when the target is there. A background copy of the app is frozen
+/// with SIGSTOP: a full walk would wait out the 1.5 s AX messaging timeout on
+/// it, the foreground-first lookup never talks to it.
 #[test]
-#[ignore = "live: needs Accessibility permission and a GUI session"]
-fn live_fast_lookup_does_not_walk_other_apps() {
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn fast_lookup_does_not_walk_other_apps() {
     let a = launch();
     let b = launch(); // activates itself, so `b` is frontmost
     std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(ghost_macos::system::window_pid(foreground_window()), b.child.id(), "setup: the second app should be frontmost");
-    let stop = |sig: &str| assert!(Command::new("kill").args([sig, &a.child.id().to_string()]).status().unwrap().success());
+    let fg_pid = ghost_macos::system::window_pid(foreground_window());
+    assert_eq!(fg_pid, b.child.id(), "setup: the second app should be frontmost");
+    let stop = |sig: &str| {
+        let status = Command::new("kill").args([sig, &a.child.id().to_string()]).status().unwrap();
+        assert!(status.success());
+    };
     stop("-STOP");
     let t = Instant::now();
     let hit = UiaTree::new().unwrap().find_by_name_fast("Approve");

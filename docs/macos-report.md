@@ -5,7 +5,7 @@ and report what happens." This is that report. Everything below was run, not
 inferred. Anything that was not run is marked **UNVERIFIED**, with what would
 prove it. Negative results are kept in.
 
-Done by Mark Kasdorf (15, Wayland MA) with Claude Code. Rebased onto upstream
+Done by Mark Kasdorf with Claude Code. Rebased onto upstream
 `main` at `18936d6` (it had moved two docs commits past `1b4753b`). Pushed only
 to a personal fork, `marklkasdorf-del/ghost`, branch `macos-support`; nothing
 was opened or sent against `NORTHTEKDevs`. Revision 2 (10 Dec): adds the CI
@@ -230,7 +230,7 @@ walk (since removed).
 | `ghost_act click` (first) | 5.25 s, 4.50 s | 0.57 s, 0.53 s |
 | second type / click | 0.45 s / 0.54 s | 0.43-0.47 s / 0.52-0.53 s |
 
-Proof it stays fixed: `live_fast_lookup_does_not_walk_other_apps` freezes a
+Proof it stays fixed: `fast_lookup_does_not_walk_other_apps` freezes a
 background copy of the app with SIGSTOP. The foreground-first lookup returns in
 **11 ms**; with the fix removed the same test fails at **5752 ms** (it waits on
 the frozen app). Remaining weakness, not fixed: the *fallback* full walk is
@@ -265,9 +265,9 @@ the live tests, and deleted both. No settings were touched.
 
 | Test | Result |
 | --- | --- |
-| `live_discover_act_verify` (N=5) | pass: type 5/5 (median 15 ms), press 5/5 (median 117 ms), both negative controls correct, pointer unchanged |
-| `live_background_dispatch` | pass: type and press verified, foreground pid unchanged, pointer unchanged |
-| `live_screenshot` | **fail, as designed**: Screen Recording is not granted to the ssh session, so the test refuses to treat a wallpaper-only image as a screenshot. |
+| `discovers_acts_and_verifies_on_an_appkit_app` (N=5) | pass: type 5/5 (median 15 ms), press 5/5 (median 117 ms), both negative controls correct, pointer unchanged |
+| `acts_on_a_background_window_without_moving_the_foreground` | pass: type and press verified, foreground pid unchanged, pointer unchanged |
+| `captures_the_screen` | **fail, as designed**: Screen Recording is not granted to the ssh session, so the test refuses to treat a wallpaper-only image as a screenshot. |
 
 So the AX half works on macOS 27.0.1 as well. The test binary was built on
 26.6.2; building on the Air itself is **UNVERIFIED**.
@@ -302,7 +302,7 @@ So the AX half works on macOS 27.0.1 as well. The test binary was built on
 - A hazard that is not macOS-specific, found by accident: name lookup falls
   back to every window of every app and matches by substring. Looking for a
   button "7" while a different app was frontmost, `ghost_act click` pressed an
-  unrelated button whose name merely contained "7" (a button on a retail page
+  unrelated button whose name merely contained "7" (a button on a web page
   in another browser). It was harmless, but it is exactly the
   "acts on the wrong thing" failure; the Windows engine has the same fallback.
   Scoping an action to a window (`app`/`hwnd`) avoids it. Not changed here.
@@ -345,7 +345,7 @@ no user data. Result: **not achieved**, and one mistake of mine worth recording.
 * Mistake: my script went on to `ghost_act click` the buttons "7", "+", "5"
   while Calculator was dead and the crash dialog was frontmost. Because name
   lookup falls back to every window (section 7), the clicks landed on other
-  apps. For "7" the match was a button on a retail page open in another browser
+  apps. For "7" the match was a button on a web page open in another browser
   (its label happened to contain "7"); "+" and "5" matched a text element and a
   page document, which do not normally accept a press, yet the tool reported
   `ok` for all three. Nothing was bought or changed as far as I can tell, but I
@@ -369,7 +369,7 @@ Each item was checked, not assumed.
 | Check | Result |
 | --- | --- |
 | `cargo build --workspace --all-targets`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings` on macOS 26.6.2 | clean; 0 test failures |
-| `live_ax` (4 live tests incl. the new frozen-app one) | 4/4 pass |
+| `live_ax` (4 live tests, including the frozen-app one) | 4/4 pass |
 | Windows + Linux: your own CI, same tree | green (section 3.2) |
 | `unsafe` blocks | every one has a `// SAFETY:` comment; the two un-commented inline CFNumber reads in `gui_pids` became one checked helper (`dict_i64`, type id verified first) |
 | CF ownership | Create/Copy results wrapped with `wrap_under_create_rule`; borrowed array/dictionary members with `wrap_under_get_rule`; no manual `CFRetain`/`CFRelease`. 900-iteration loop: RSS flat |
@@ -379,11 +379,11 @@ Each item was checked, not assumed.
 | Dead code | removed an unused `UiaElement::window_handle` found in this pass |
 | `cfg` correctness | macOS-only crates are target-gated in `Cargo.toml`; `shell.rs` uses `cfg(unix)` for the bash driver, `cfg(target_os)` for the `/proc` vs `proc_pidinfo` table; Windows/Linux arms unchanged |
 | Diff outside `ghost-macos` | `ghost-session` (shell, value_target), `ghost-browser` (launch), `ghost-cli` (doctor arm), `ghost-http` (one unused re-export), `ghost-platform` (macOS entry), README, CHANGELOG, docs |
-| Not done (no rustfmt on this machine) | `cargo fmt` was not run; the repo has no `rustfmt.toml`, so I matched surrounding style by hand. Expect nits. |
+| Formatting | `rustfmt` is not enforced in this repo and was not run over it; the style follows the surrounding files. |
 
 ## 11. Files
 
-- `MACOS-REPORT.md` (this file)
+- `docs/macos-report.md` (this file)
 - New: `crates/ghost-macos/src/uia/ax.rs`, `src/capture/display.rs`,
   `tests/live_ax.rs`, `testapp/InvoiceApp.swift`
 - Rewritten: `uia/tree.rs`, `uia/element.rs`, `uia/patterns.rs`,
@@ -391,7 +391,7 @@ Each item was checked, not assumed.
 - Fixes: `ghost-session/src/shell.rs`, `value_target.rs`, `Cargo.toml`;
   `ghost-browser/src/launch.rs`; `ghost-http/src/main.rs`;
   `ghost-cli/src/doctor.rs`; `ghost-platform/src/lib.rs`, `macos.rs`;
-  `CHANGELOG.md`; `docs/macos-build.md` (pointer only, original text kept)
+  `CHANGELOG.md`; `docs/macos-build.md` (a status paragraph on top, original text kept), `docs/README.md`, `docs/cross-platform.md`
 - Raw logs of the first failing runs: kept locally, not in the repo.
 
 To reproduce the headline result:

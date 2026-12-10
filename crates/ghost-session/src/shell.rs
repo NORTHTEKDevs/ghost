@@ -891,10 +891,8 @@ mod platform {
         Some((f.get(2)?.parse().ok()?, f.get(19)?.parse().ok()?))
     }
 
-    /// macOS has no /proc: (process group id, start time in microseconds
-    /// since the epoch) of `pid`, from `proc_pidinfo(PROC_PIDTBSDINFO)`.
-    /// Same contract as the Linux read: a start time that differs from the one
-    /// recorded at spawn means the pid was reused.
+    /// (process group id, start time in microseconds since the epoch) of `pid`,
+    /// from `proc_pidinfo`; macOS has no /proc.
     #[cfg(target_os = "macos")]
     fn stat_fields(pid: u32) -> Option<(u32, u64)> {
         // SAFETY: proc_bsdinfo is plain old data; all-zero is a valid value.

@@ -3,15 +3,14 @@
 //! On Windows these call UIA patterns (`IUIAutomationInvokePattern`, etc.). On
 //! macOS the analogues are `AXPress` (invoke) and a settable `AXValue`
 //! (set-value); both are background-safe. Anything an element does not expose
-//! is an explicit `Unsupported`, never a pretend success.
+//! is an explicit `Unsupported`.
 
 use super::element::UiaElement;
 use crate::error::CoreError;
 
-/// Mirrors `ghost_core::uia::patterns::UIA_E_ELEMENTNOTAVAILABLE`. The shared
-/// session layer matches on it to detect a stale element; AX reports that as
-/// `kAXErrorInvalidUIElement`, so this value is never produced here, it only
-/// has to exist.
+/// Mirrors `ghost_core::uia::patterns::UIA_E_ELEMENTNOTAVAILABLE`, which the
+/// session layer matches on. AX reports a stale element as
+/// `kAXErrorInvalidUIElement`, so nothing here produces this value.
 pub const UIA_E_ELEMENTNOTAVAILABLE: u32 = 0x8004_0201;
 
 /// Identical to `ghost_core::uia::patterns::is_interactive_control`.
@@ -28,16 +27,15 @@ pub fn invoke(element: &UiaElement) -> Result<(), CoreError> {
     invoke_ex(element, true)
 }
 
-/// `AXPress`. If the element has no press action there is no honest background
-/// substitute here (a synthesized CGEvent click would move the user's real
-/// pointer), so that is an explicit `Unsupported`, whatever `allow_fallback`.
+/// `AXPress`. An element without it is `Unsupported`, whatever `allow_fallback`:
+/// the only substitute, a CGEvent click, would move the user's real pointer.
 pub fn invoke_ex(element: &UiaElement, _allow_fallback: bool) -> Result<(), CoreError> {
     let ax = live(element, "invoke")?;
     match ax.perform("AXPress") {
         Ok(()) => Ok(()),
         Err(super::ax::AX_ACTION_UNSUPPORTED) => Err(CoreError::Unsupported {
             op: "invoke",
-            needs: "an element exposing AXPress (this one does not; CGEvent click fallback is not implemented)",
+            needs: "AXPress on this element, or the CGEvent click fallback",
         }),
         Err(e) => Err(super::ax::ax_error(e, "AXUIElementPerformAction(AXPress)")),
     }
@@ -52,23 +50,22 @@ pub fn set_value(element: &UiaElement, value: &str) -> Result<(), CoreError> {
     set_value_ex(element, value, true)
 }
 
-/// `AXUIElementSetAttributeValue(kAXValueAttribute)`: background-safe (no focus
-/// change, no real keystrokes). `Ok` means the OS accepted the write -- NOT that
-/// the control now shows it; the caller must re-read (`value_text`) to verify,
-/// which is exactly what ghost-session's act-then-verify does.
+/// `AXUIElementSetAttributeValue(kAXValueAttribute)`: no focus change, no real
+/// keystrokes. `Ok` means the OS accepted the write, not that the control shows
+/// it; the caller re-reads (`value_text`) to verify, as ghost-session does.
 pub fn set_value_ex(element: &UiaElement, value: &str, _allow_fallback: bool) -> Result<(), CoreError> {
     let ax = live(element, "set_value")?;
     if !ax.is_settable("AXValue") {
         return Err(CoreError::Unsupported {
             op: "set_value",
-            needs: "an element whose AXValue is settable (this one is read-only; CGEvent typing fallback is not implemented)",
+            needs: "a settable AXValue, or the CGEvent typing fallback",
         });
     }
     ax.set_string("AXValue", value).map_err(|e| super::ax::ax_error(e, "AXUIElementSetAttributeValue(AXValue)"))
 }
 
 fn live<'a>(element: &'a UiaElement, op: &'static str) -> Result<&'a super::ax::Ax, CoreError> {
-    element.ax().ok_or(CoreError::Unsupported { op, needs: "a live AXUIElement (this handle holds none)" })
+    element.ax().ok_or(CoreError::Unsupported { op, needs: "a live AXUIElement" })
 }
 
 /// True for roles that accept typed text. Pure data -- see the module docs.

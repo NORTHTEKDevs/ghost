@@ -9,34 +9,26 @@ change behaviour.
 
 ### Added
 
-- **macOS: the first native slice, and the first real build on a Mac.**
-  `cargo build --workspace` had never been run on macOS; on macOS 26.6.2 it
-  failed in `ghost-session` (16 missing engine functions). It now builds, and
-  `ghost-macos` discovers elements through the Accessibility API
-  (`AXUIElement`), acts with `AXPress` / `AXValue`, and captures the display
-  through CoreGraphics; `ghost-session`'s own act-then-verify runs on top of it
-  unchanged. Everything else (CGEvent input, clipboard, per-window capture,
-  OCR, AX events) still returns an explicit `Unsupported` error. Proven live,
-  not asserted: `crates/ghost-macos/tests/live_ax.rs` (`#[ignore]`d; needs the
-  Accessibility permission) against an AppKit test app. The full account,
-  including what `docs/macos-build.md` predicted wrongly, is in
-  `MACOS-REPORT.md`.
+- **macOS: a first native slice.** `ghost-macos` finds elements through the
+  Accessibility API (`AXUIElement`), acts with `AXPress` and `AXValue` writes,
+  and captures the display through CoreGraphics, so `ghost-session`'s
+  act-then-verify runs on macOS. CGEvent input, the clipboard, per-window
+  capture, OCR and AX events are still an explicit `Unsupported`. Verified live
+  against an AppKit test app by `crates/ghost-macos/tests/live_ax.rs`
+  (`#[ignore]`d: it needs the Accessibility permission). `ghost doctor` checks
+  the Accessibility and Screen Recording grants. The build report is
+  `docs/macos-report.md`.
 
 ### Fixed
 
-- **macOS: first lookup of each element took 3-5 s.** `UiaTree::find_by_name_fast`
-  and `find_by_role_fast` simply called the full-desktop search instead of
-  trying the foreground window first, as the Windows and Linux engines do.
-  Every first lookup walked every window of every app (about 2.4 ms per
-  node), so one large Finder window made it 5 s; later calls were fast only
-  because the locator cache answered them. Now 0.4-0.6 s per action from a
-  fresh server. A live test freezes a background app and checks the lookup
-  does not wait on it.
-- **macOS: `ghost_shell` and the browser tools.** `ghost_shell` gated its bash
-  driver on `target_os = "linux"` and so tried to start `powershell` on macOS;
-  its emergency-stop group tracker read `/proc` and refused every shell on
-  macOS. Chrome, Chromium, Edge and Brave are now found in `/Applications`
-  bundles, not only on `PATH`.
+- **The workspace builds on macOS.** `ghost-session` did not compile there:
+  `ghost-macos` was missing 16 functions the shared layer calls.
+- **`ghost_shell` on macOS.** It started `powershell`, and its emergency-stop
+  group tracker read `/proc`, so every shell was refused. It now runs bash and
+  reads the process table with `proc_pidinfo`.
+- **`ghost_browser_launch` finds Chrome, Chromium, Edge and Brave on macOS.**
+  Discovery only looked on `PATH`; the browsers are app bundles under
+  `/Applications` and `~/Applications`.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

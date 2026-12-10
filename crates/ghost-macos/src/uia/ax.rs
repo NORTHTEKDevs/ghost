@@ -1,12 +1,11 @@
-//! Thin, honest wrapper over the macOS Accessibility C API (`AXUIElement`,
+//! Thin wrapper over the macOS Accessibility C API (`AXUIElement`, in the
 //! ApplicationServices framework).
 //!
-//! Everything here is a direct call into the OS; nothing is cached or
-//! synthesized. Every failure keeps its raw `AXError` code so the caller (and
-//! the report) can say exactly what the OS said. The one error that matters
-//! most is `kAXErrorAPIDisabled` (-25211): the *responsible process* has not
-//! been granted Accessibility in System Settings > Privacy & Security. This
-//! module never tries to work around that; it reports it (see [`ax_error`]).
+//! Every function is a direct call into the OS and keeps the raw `AXError`
+//! code of a failure. The one that matters most is `kAXErrorAPIDisabled`
+//! (-25211): the app that launched this process has not been granted
+//! Accessibility in System Settings > Privacy & Security. Nothing here tries to
+//! work around that; [`ax_error`] reports it.
 
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -14,6 +13,7 @@ use std::sync::Mutex;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFGetTypeID, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
@@ -47,22 +47,21 @@ extern "C" {
     fn AXValueGetValue(value: CFTypeRef, ty: u32, out: *mut c_void) -> bool;
 }
 
-/// Whether *this process's responsible app* is trusted for Accessibility.
-/// On macOS the grant belongs to the app that launched the process (Terminal,
-/// iTerm, Claude, ...), not to the `ghost` binary itself.
+/// Whether the app that launched this process is trusted for Accessibility.
+/// The grant belongs to that app (a terminal, an MCP host), not to the binary.
 pub fn is_trusted() -> bool {
     // SAFETY: no arguments, no pointers.
     unsafe { AXIsProcessTrusted() }
 }
 
-/// Map a raw `AXError` to the engine error. `kAXErrorAPIDisabled` gets the
-/// actionable message; everything else keeps its code and name.
+/// Map a raw `AXError` to the engine error. `kAXErrorAPIDisabled` names the
+/// permission to grant; everything else keeps its code and name.
 pub fn ax_error(code: AXError, ctx: &str) -> CoreError {
     if code == AX_API_DISABLED {
         return CoreError::Desktop(format!(
             "macOS Accessibility permission not granted (AXError {code} kAXErrorAPIDisabled) in {ctx}. \
-             Grant Accessibility to the app that launched this process (your terminal, or the MCP host) in \
-             System Settings > Privacy & Security > Accessibility, then restart it. Ghost does not try to bypass this."
+             Grant Accessibility to the app that launched this process (your terminal, or the MCP host) \
+             in System Settings > Privacy & Security > Accessibility, then restart it"
         ));
     }
     let name = match code {
@@ -83,7 +82,7 @@ pub struct Ax {
     inner: CFType,
 }
 
-// SAFETY: an AXUIElementRef is an immutable, reference-counted CFType; the
+// SAFETY: an AXUIElementRef is an immutable, reference-counted CFType, and the
 // AX client API may be called from any thread.
 unsafe impl Send for Ax {}
 unsafe impl Sync for Ax {}
@@ -106,8 +105,8 @@ impl Ax {
     pub fn app(pid: i32) -> Option<Self> {
         // SAFETY: plain value argument; returns +1 reference or null.
         let a = Self::from_create(unsafe { AXUIElementCreateApplication(pid) })?;
-        // A hung app must not hang Ghost: 1.5s per AX call.
-        // SAFETY: valid element.
+        // A hung app must not hang Ghost: 1.5 s per AX call.
+        // SAFETY: `a` holds a valid element.
         unsafe { AXUIElementSetMessagingTimeout(a.inner.as_CFTypeRef(), 1.5) };
         Some(a)
     }
@@ -135,7 +134,9 @@ impl Ax {
         let key = CFString::new(name);
         let mut out: CFTypeRef = std::ptr::null();
         // SAFETY: valid element/key, valid out pointer.
-        let e = unsafe { AXUIElementCopyAttributeValue(self.inner.as_CFTypeRef(), key.as_concrete_TypeRef(), &mut out) };
+        let e = unsafe {
+            AXUIElementCopyAttributeValue(self.inner.as_CFTypeRef(), key.as_concrete_TypeRef(), &mut out)
+        };
         match e {
             AX_OK if !out.is_null() => {
                 // SAFETY: Copy function returned an owned reference.
@@ -200,14 +201,18 @@ impl Ax {
         let key = CFString::new(name);
         let mut s = false;
         // SAFETY: valid element/key/out pointer.
-        let e = unsafe { AXUIElementIsAttributeSettable(self.inner.as_CFTypeRef(), key.as_concrete_TypeRef(), &mut s) };
+        let e = unsafe {
+            AXUIElementIsAttributeSettable(self.inner.as_CFTypeRef(), key.as_concrete_TypeRef(), &mut s)
+        };
         e == AX_OK && s
     }
 
     fn set_raw(&self, name: &str, value: CFTypeRef) -> Result<(), AXError> {
         let key = CFString::new(name);
         // SAFETY: valid element/key/value.
-        let e = unsafe { AXUIElementSetAttributeValue(self.inner.as_CFTypeRef(), key.as_concrete_TypeRef(), value) };
+        let e = unsafe {
+            AXUIElementSetAttributeValue(self.inner.as_CFTypeRef(), key.as_concrete_TypeRef(), value)
+        };
         if e == AX_OK {
             Ok(())
         } else {
@@ -271,17 +276,14 @@ pub fn cf_to_string(v: &CFType) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Window handles. `isize` handles are interned AX window elements, exactly the
-// scheme ghost-linux uses for its AT-SPI (bus, path) pairs. 0 = none.
-// ---------------------------------------------------------------------------
+// Window handles: interned AX window elements, as ghost-linux interns AT-SPI
+// (bus, path) pairs. `0` means none.
 
 static WINDOWS: Mutex<Vec<Ax>> = Mutex::new(Vec::new());
 
 /// Handle for `w`, stable for the life of the process. Entries are never
-/// evicted (a closed window's handle later resolves to a dead element and its
-/// actions return the OS's `kAXErrorInvalidUIElement`); the table grows by one
-/// retained reference per distinct window ever seen.
+/// evicted: a closed window's handle resolves to a dead element whose actions
+/// fail with `kAXErrorInvalidUIElement`.
 pub fn intern_window(w: &Ax) -> isize {
     let mut t = WINDOWS.lock().unwrap();
     if let Some(i) = t.iter().position(|e| e.same(w)) {
@@ -298,13 +300,11 @@ pub fn resolve_window(h: isize) -> Option<Ax> {
     WINDOWS.lock().unwrap().get(h as usize - 1).cloned()
 }
 
-// ---------------------------------------------------------------------------
-// App discovery. CGWindowList gives pid/owner/layer with no permission at all;
-// titles and everything else come from AX and need the Accessibility grant.
-// ---------------------------------------------------------------------------
+// App discovery: CGWindowList gives pid and layer without any permission; titles
+// and everything else come from AX and need the Accessibility grant.
 
 /// `d[key]` as an integer, `None` if absent or not a CFNumber.
-fn dict_i64(d: &core_foundation::dictionary::CFDictionary<CFString, CFType>, key: &CFString) -> Option<i64> {
+fn dict_i64(d: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<i64> {
     let v = d.find(key)?;
     if v.type_of() != CFNumber::type_id() {
         return None;
@@ -315,9 +315,11 @@ fn dict_i64(d: &core_foundation::dictionary::CFDictionary<CFString, CFType>, key
 
 /// Pids that own at least one normal (layer 0) window, front-to-back.
 pub fn gui_pids() -> Vec<i32> {
-    use core_foundation::dictionary::CFDictionary;
-    use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
-    let Some(list) = copy_window_info(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID) else {
+    use core_graphics::window::{
+        copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll,
+    };
+    let options = kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements;
+    let Some(list) = copy_window_info(options, kCGNullWindowID) else {
         return Vec::new();
     };
     let layer_key = CFString::new("kCGWindowLayer");
@@ -336,8 +338,8 @@ pub fn gui_pids() -> Vec<i32> {
     pids
 }
 
-/// `(pid, window)` for every AX window of every GUI app. Needs the grant: an
-/// untrusted process gets `Err(kAXErrorAPIDisabled)` from the first app.
+/// Every AX window of every GUI app. An untrusted process gets
+/// `Err(kAXErrorAPIDisabled)` from the first app.
 pub fn all_windows() -> Result<Vec<Ax>, AXError> {
     let mut out = Vec::new();
     let mut first_err = None;
@@ -368,9 +370,9 @@ pub fn focused_window() -> Result<Option<Ax>, AXError> {
     Ok(app.element_attr("AXFocusedWindow"))
 }
 
-/// Pre-order walk of `root`'s subtree through `AXChildren`. `visit` returns
-/// `false` to stop. Bounded by depth and by `max_nodes` so a pathological tree
-/// (web areas, huge tables) cannot hang a call.
+/// Pre-order walk of `root`'s subtree through `AXChildren`; `visit` returns
+/// `false` to stop. Bounded by depth and `max_nodes`, so a huge tree (a web
+/// area, a big table) cannot hang a call.
 pub fn walk(root: &Ax, max_nodes: usize, mut visit: impl FnMut(&Ax, usize) -> bool) {
     const MAX_DEPTH: usize = 40;
     let mut stack: Vec<(Ax, usize)> = vec![(root.clone(), 0)];

@@ -8,7 +8,7 @@
 //! so `ghost-session`, `ghost-cli`, `ghost-mcp` and `ghost-http` compile on
 //! macOS instead of failing on an empty `engine` module.
 //!
-//! **What is real now (first slice, verified live -- see `MACOS-REPORT.md`)**:
+//! **What is real now (first slice, verified live -- see `docs/macos-report.md`)**:
 //! element discovery through the Accessibility API (`uia::ax`: `AXUIElement`
 //! windows, children, role/title/value/frame), `AXPress` and `AXValue` writes
 //! (`uia::patterns`), window listing/focus/state, foreground/cursor/rect

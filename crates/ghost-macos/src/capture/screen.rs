@@ -2,12 +2,11 @@
 //!
 //! Whole-display and region capture are real (CoreGraphics, see `display.rs`;
 //! Screen Recording permission required). Per-window capture and marked
-//! captures need ScreenCaptureKit and still honestly refuse. `crop_rgba` is pure buffer slicing
-//! over an already-captured frame (no OS call), so it is ported verbatim;
-//! it is what `ghost-session/src/session.rs` calls directly
+//! captures need ScreenCaptureKit and still honestly refuse. `crop_rgba` is pure
+//! buffer slicing over an already-captured frame (no OS call), so it is ported
+//! verbatim; it is what `ghost-session/src/session.rs` calls directly
 //! (`crate::engine::capture::screen::crop_rgba`) to re-crop a cached frame on
-//! a capture timeout -- unreachable here since captures never succeed, but
-//! correct and tested on its own merits regardless.
+//! a capture timeout.
 
 use crate::error::CoreError;
 
@@ -22,15 +21,16 @@ pub fn capture_screen() -> Result<Vec<u8>, CoreError> {
     capture_screen_region(None, None, CaptureFormat::Png)
 }
 
-/// Capture `rect` (screen points, `None` = main display), optionally downscale
-/// so the long edge is at most `max_dim`, and encode. Needs the Screen
-/// Recording permission to show anything but the wallpaper (see `display.rs`).
+/// Capture `rect` (screen points, `None` = main display), downscale so the long
+/// edge is at most `max_dim` if given, and encode. Needs the Screen Recording
+/// permission to show more than the wallpaper (see `display.rs`).
 pub fn capture_screen_region(
     rect: Option<(i32, i32, i32, i32)>,
     max_dim: Option<u32>,
     format: CaptureFormat,
 ) -> Result<Vec<u8>, CoreError> {
-    use image::{codecs::jpeg::JpegEncoder, codecs::png::PngEncoder, imageops, ImageEncoder, RgbaImage};
+    use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
+    use image::{imageops, ImageEncoder, RgbaImage};
     let (rgba, w, h) = super::display::grab_region_rgba(rect)?;
     let mut img = RgbaImage::from_raw(w as u32, h as u32, rgba)
         .ok_or_else(|| CoreError::CaptureFailed("pixel buffer does not match its dimensions".into()))?;
@@ -105,7 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn window_capture_still_refuses_honestly() {
+    fn window_capture_fails_honestly() {
         assert!(matches!(capture_window_printwindow(1), Err(CoreError::Unsupported { .. })));
     }
 

@@ -23,17 +23,15 @@ impl BoundingRect {
 }
 
 /// A live macOS Accessibility element (`AXUIElementRef`) plus the handle of the
-/// window it was found in. `UiaElement::default()` holds no element at all and
-/// behaves like the old inert placeholder: every query answers "nothing" and
-/// every action answers `Unsupported`, never a fabricated success.
+/// window it was found in. `UiaElement::default()` holds no element: every query
+/// answers "nothing" and every action answers `Unsupported`.
 #[derive(Debug, Clone, Default)]
 pub struct UiaElement {
     ax: Option<Ax>,
     window: isize,
 }
 
-/// AX role (+ subrole) to the UIA control-type id space every engine shares, so
-/// `role="button"` means the same thing on every platform.
+/// AX role (and subrole) to the UIA control-type id every engine shares.
 pub fn ax_role_to_id(role: &str, subrole: Option<&str>) -> u32 {
     match role {
         "AXButton" => 50000,
@@ -124,8 +122,8 @@ impl UiaElement {
         self.is_enabled_checked().unwrap_or(false)
     }
 
-    /// `Some(false)` only when AX says `AXEnabled` is false; elements that do not
-    /// report it are enabled, as on the other engines. `None` = no element.
+    /// `Some(false)` only when AX says `AXEnabled` is false; an element that does
+    /// not report it is enabled, as on the other engines. `None`: no element.
     pub fn is_enabled_checked(&self) -> Option<bool> {
         let ax = self.ax.as_ref()?;
         Some(ax.bool_attr("AXEnabled").unwrap_or(true))
@@ -156,8 +154,7 @@ impl UiaElement {
         self.value_text().unwrap_or_else(|| self.name())
     }
 
-    /// The element's `AXValue` read as text (text fields, text areas, checkbox
-    /// and slider state). `None` when it has none.
+    /// The element's `AXValue` as text (text fields, checkbox and slider state).
     pub fn value_text(&self) -> Option<String> {
         let v = self.ax.as_ref()?.attr("AXValue").ok().flatten()?;
         super::ax::cf_to_string(&v)
@@ -260,6 +257,23 @@ mod tests {
     fn bounding_rect_center_is_correct() {
         let r = BoundingRect { left: 100, top: 200, right: 300, bottom: 400 };
         assert_eq!(r.center(), (200, 300));
+    }
+
+    #[test]
+    fn ax_roles_map_into_the_shared_role_names() {
+        for (role, name) in [
+            ("AXButton", "button"),
+            ("AXTextField", "edit"),
+            ("AXTextArea", "edit"),
+            ("AXStaticText", "text"),
+            ("AXCheckBox", "checkbox"),
+            ("AXWindow", "window"),
+            ("AXUnheardOf", "custom"),
+        ] {
+            assert_eq!(role_id_to_name(ax_role_to_id(role, None)), name, "{role}");
+        }
+        assert_eq!(role_id_to_name(ax_role_to_id("AXRadioButton", Some("AXTabButton"))), "radiobutton");
+        assert_eq!(role_id_to_name(ax_role_to_id("AXUnheardOf", Some("AXTabButton"))), "tabitem");
     }
 
     #[test]

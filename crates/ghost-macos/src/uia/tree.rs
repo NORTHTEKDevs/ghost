@@ -1,13 +1,12 @@
 //! Element search and window management, over the macOS Accessibility API.
 //!
-//! Real `AXUIElement` queries: windows come from each GUI app's `AXWindows`,
-//! elements from a bounded pre-order walk of `AXChildren`. A process that has
-//! not been granted Accessibility gets the OS's own answer
-//! (`kAXErrorAPIDisabled`, surfaced by [`super::ax::ax_error`] with the exact
-//! permission to grant) -- never an empty result that would read as "searched,
-//! found nothing". `UiaTree::new()` does no AX call at all (it does none on
-//! Windows either), so `GhostSession::new()` still succeeds without the grant
-//! and `ghost_shell` / the CDP browser tools keep working.
+//! Windows come from each GUI app's `AXWindows`, elements from a bounded
+//! pre-order walk of `AXChildren`. A process without the Accessibility grant
+//! gets the OS's own error (`kAXErrorAPIDisabled`, see [`super::ax::ax_error`]),
+//! not an empty result that would read as "searched, found nothing".
+//! `UiaTree::new()` makes no AX call (it makes none on Windows either), so
+//! `GhostSession::new()` succeeds without the grant and `ghost_shell` and the
+//! CDP browser tools keep working.
 
 use super::ax::{self, Ax};
 use super::element::{ElementDescriptor, UiaElement, INTERACTIVE_ROLES};
@@ -28,17 +27,17 @@ pub fn role_alias_matches(searched: &str, el_role: &str) -> bool {
 /// (a web area, a huge table) cannot hang a call.
 const WALK_CAP: usize = 6000;
 
-fn ax_err(e: ax::AXError, ctx: &str) -> CoreError {
-    ax::ax_error(e, ctx)
+fn system_wide() -> Result<Ax, CoreError> {
+    Ax::system_wide().ok_or_else(|| CoreError::Desktop("AXUIElementCreateSystemWide returned null".into()))
 }
 
 fn title_of(w: &Ax) -> String {
     w.string_attr("AXTitle").unwrap_or_default()
 }
 
-/// Every window of every GUI app, front-to-back, with its interned handle.
+/// Every window of every GUI app, front-to-back, with its handle.
 fn windows_all() -> Result<Vec<(Ax, isize)>, CoreError> {
-    let ws = ax::all_windows().map_err(|e| ax_err(e, "list windows (AXWindows)"))?;
+    let ws = ax::all_windows().map_err(|e| ax::ax_error(e, "list windows (AXWindows)"))?;
     Ok(ws
         .into_iter()
         .map(|w| {
@@ -153,11 +152,9 @@ impl UiaTree {
         Ok(find_role(&window_for(hwnd)?, role))
     }
 
-    /// Foreground window first, then every window (an AX error on the
-    /// foreground lookup just means the full walk). Same contract as
-    /// `ghost-core`'s `find_by_name_fast`. The fallback matters on macOS: a
-    /// full walk costs about 2.4 ms per node of *every* app's windows, so a
-    /// large Finder window made each first lookup take over 3 s.
+    /// Foreground window first, then every window, as `ghost-core`'s
+    /// `find_by_name_fast` does. The order matters here: a full walk costs
+    /// about 2.4 ms per node of every app's windows.
     pub fn find_by_name_fast(&self, name: &str) -> Result<Option<UiaElement>, CoreError> {
         if let Some(hit) = find_name(&focused_windows().unwrap_or_default(), name) {
             return Ok(Some(hit));
@@ -174,7 +171,7 @@ impl UiaTree {
 
     /// The frontmost app's focused window only: what the human is looking at.
     pub fn describe_screen_fast(&self) -> Result<Vec<ElementDescriptor>, CoreError> {
-        let ws = focused_windows().map_err(|e| ax_err(e, "AXFocusedWindow"))?;
+        let ws = focused_windows().map_err(|e| ax::ax_error(e, "AXFocusedWindow"))?;
         Ok(describe(&ws))
     }
 
@@ -192,7 +189,8 @@ impl UiaTree {
         let ws = window_for(hwnd)?;
         let want = name.map(str::to_lowercase);
         Ok(collect(&ws, cap, |e| {
-            want.as_ref().is_none_or(|n| e.name().to_lowercase().contains(n)) && role.is_none_or(|r| role_matches(r, e))
+            want.as_ref().is_none_or(|n| e.name().to_lowercase().contains(n))
+                && role.is_none_or(|r| role_matches(r, e))
         }))
     }
 
@@ -226,8 +224,10 @@ impl UiaTree {
     }
 
     pub fn element_from_point(&self, x: i32, y: i32) -> Result<Option<UiaElement>, CoreError> {
-        let sys = Ax::system_wide().ok_or_else(|| CoreError::Desktop("AXUIElementCreateSystemWide returned null".into()))?;
-        let hit = sys.element_at(x as f32, y as f32).map_err(|e| ax_err(e, "AXUIElementCopyElementAtPosition"))?;
+        let sys = system_wide()?;
+        let hit = sys
+            .element_at(x as f32, y as f32)
+            .map_err(|e| ax::ax_error(e, "AXUIElementCopyElementAtPosition"))?;
         Ok(hit.map(|el| {
             let h = el.element_attr("AXWindow").map(|w| ax::intern_window(&w)).unwrap_or(0);
             UiaElement::from_ax(el, h)
@@ -279,7 +279,7 @@ fn window_info(w: &Ax, focused: Option<&Ax>) -> WindowInfo {
 pub fn list_windows() -> Result<Vec<WindowInfo>, CoreError> {
     let focused = ax::focused_window().ok().flatten();
     Ok(ax::all_windows()
-        .map_err(|e| ax_err(e, "list windows (AXWindows)"))?
+        .map_err(|e| ax::ax_error(e, "list windows (AXWindows)"))?
         .iter()
         .filter(|w| !title_of(w).is_empty())
         .map(|w| window_info(w, focused.as_ref()))
@@ -289,7 +289,7 @@ pub fn list_windows() -> Result<Vec<WindowInfo>, CoreError> {
 fn find_window(name: &str) -> Result<Ax, CoreError> {
     let want = name.to_lowercase();
     ax::all_windows()
-        .map_err(|e| ax_err(e, "list windows (AXWindows)"))?
+        .map_err(|e| ax::ax_error(e, "list windows (AXWindows)"))?
         .into_iter()
         .find(|w| title_of(w).to_lowercase().contains(&want))
         .ok_or(CoreError::WindowGone)
@@ -297,10 +297,10 @@ fn find_window(name: &str) -> Result<Ax, CoreError> {
 
 fn raise(w: &Ax) -> Result<(), CoreError> {
     if let Some(app) = w.pid().and_then(|p| Ax::app(p as i32)) {
-        app.set_bool("AXFrontmost", true).map_err(|e| ax_err(e, "set AXFrontmost"))?;
+        app.set_bool("AXFrontmost", true).map_err(|e| ax::ax_error(e, "set AXFrontmost"))?;
     }
     let _ = w.set_bool("AXMain", true);
-    w.perform("AXRaise").map_err(|e| ax_err(e, "AXRaise"))
+    w.perform("AXRaise").map_err(|e| ax::ax_error(e, "AXRaise"))
 }
 
 pub fn focus_window(name: &str) -> Result<(), CoreError> {
@@ -311,13 +311,13 @@ fn press_button(w: &Ax, attr: &str) -> Result<(), CoreError> {
     let b = w
         .element_attr(attr)
         .ok_or(CoreError::Unsupported { op: "window button", needs: "a window with an AX zoom/close button" })?;
-    b.perform("AXPress").map_err(|e| ax_err(e, "AXPress (window button)"))
+    b.perform("AXPress").map_err(|e| ax::ax_error(e, "AXPress (window button)"))
 }
 
 fn apply_state(w: &Ax, state: WindowState) -> Result<(), CoreError> {
     match state {
-        WindowState::Minimize => w.set_bool("AXMinimized", true).map_err(|e| ax_err(e, "set AXMinimized")),
-        WindowState::Restore => w.set_bool("AXMinimized", false).map_err(|e| ax_err(e, "clear AXMinimized")),
+        WindowState::Minimize => w.set_bool("AXMinimized", true).map_err(|e| ax::ax_error(e, "set AXMinimized")),
+        WindowState::Restore => w.set_bool("AXMinimized", false).map_err(|e| ax::ax_error(e, "clear AXMinimized")),
         WindowState::Maximize => press_button(w, "AXZoomButton"),
         WindowState::Close => press_button(w, "AXCloseButton"),
     }
@@ -327,8 +327,7 @@ pub fn set_window_state(name: &str, state: WindowState) -> Result<(), CoreError>
     apply_state(&find_window(name)?, state)
 }
 
-/// macOS has no hidden-desktop / vanished-window concept for this to report.
-/// Mirrors the Linux engine, which also returns an empty list.
+/// macOS has no hidden desktop to report; the Linux engine also returns an empty list.
 pub fn list_hidden_windows() -> Result<Vec<WindowInfo>, CoreError> {
     Ok(Vec::new())
 }
@@ -360,8 +359,10 @@ pub fn ensure_foreground(hwnd: isize, timeout_ms: u64) -> Result<bool, CoreError
 }
 
 pub fn focus_window_under_point(x: i32, y: i32) -> Result<bool, CoreError> {
-    let sys = Ax::system_wide().ok_or_else(|| CoreError::Desktop("AXUIElementCreateSystemWide returned null".into()))?;
-    let hit = sys.element_at(x as f32, y as f32).map_err(|e| ax_err(e, "AXUIElementCopyElementAtPosition"))?;
+    let sys = system_wide()?;
+    let hit = sys
+        .element_at(x as f32, y as f32)
+        .map_err(|e| ax::ax_error(e, "AXUIElementCopyElementAtPosition"))?;
     match hit.and_then(|el| el.element_attr("AXWindow")) {
         Some(w) => raise(&w).map(|_| true),
         None => Ok(false),

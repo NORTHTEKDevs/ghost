@@ -3,7 +3,7 @@ name = "ghost-macos"
 version.workspace = true
 edition = "2021"
 license = "MIT"
-description = "Ghost's macOS engine: the same module tree as ghost-core/ghost-linux (uia, input, capture, system, process, ocr, error). First native slice: AXUIElement discovery/act/verify and CoreGraphics display capture; everything else returns an explicit Unsupported error. See MACOS-REPORT.md."
+description = "Ghost's macOS automation engine (partial): AXUIElement accessibility and CoreGraphics display capture; everything else is an explicit Unsupported error"
 keywords = ["automation", "macos", "accessibility"]
 categories = ["os::macos-apis"]
 repository = "https://github.com/NORTHTEKDevs/ghost"
@@ -25,6 +25,7 @@ tokio = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10.1"
-core-graphics = "0.25.0"
+# AXUIElement (ApplicationServices) and display capture (CoreGraphics).
+core-foundation = "0.10"
+core-graphics = "0.25"
 image = { workspace = true }

@@ -1,13 +1,11 @@
 //! Whole-display capture through CoreGraphics (`CGDisplayCreateImage`).
 //!
-//! Needs the **Screen Recording** permission for the process that launched
-//! Ghost. Without it macOS does not return an error: it hands back an image
-//! with every other app's windows removed (just wallpaper and the menu bar).
-//! That is indistinguishable from a real capture by return code alone, so
-//! [`grab_rgba`] reports it only through [`screen_capture_trusted`], and
-//! callers that must not be fooled (the report's live test) check that first.
+//! Needs the Screen Recording permission for the app that launched Ghost.
+//! Without it macOS returns no error: the image just lacks every other app's
+//! windows (wallpaper and menu bar only). The return code cannot tell the two
+//! apart, so callers that must not be fooled check [`screen_capture_trusted`].
 //! `CGDisplayCreateImage` is deprecated in favour of ScreenCaptureKit; it is
-//! used here because it is synchronous and needs no Objective-C runtime.
+//! used because it is synchronous and needs no Objective-C runtime.
 
 use crate::error::CoreError;
 use core_graphics::display::CGDisplay;
@@ -17,13 +15,13 @@ extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
 }
 
-/// Whether this process may capture other apps' pixels (Screen Recording grant).
+/// Whether this process may capture other apps' windows (Screen Recording grant).
 pub fn screen_capture_trusted() -> bool {
     // SAFETY: no arguments; reads TCC state, never prompts.
     unsafe { CGPreflightScreenCaptureAccess() }
 }
 
-/// Full main-display frame as packed RGBA, plus (width, height) in pixels and
+/// Main display as packed RGBA: the buffer, its width and height in pixels, and
 /// the pixels-per-point scale (2.0 on Retina).
 pub fn grab_rgba() -> Result<(Vec<u8>, usize, usize, f64), CoreError> {
     let d = CGDisplay::main();
@@ -34,7 +32,11 @@ pub fn grab_rgba() -> Result<(Vec<u8>, usize, usize, f64), CoreError> {
     let data = img.data();
     let bytes = data.bytes();
     if bytes.len() < stride * h {
-        return Err(CoreError::CaptureFailed(format!("short pixel buffer: {} < {}", bytes.len(), stride * h)));
+        return Err(CoreError::CaptureFailed(format!(
+            "short pixel buffer: {} < {}",
+            bytes.len(),
+            stride * h
+        )));
     }
     let mut rgba = Vec::with_capacity(w * h * 4);
     for y in 0..h {
@@ -48,8 +50,8 @@ pub fn grab_rgba() -> Result<(Vec<u8>, usize, usize, f64), CoreError> {
     Ok((rgba, w, h, w as f64 / points_w))
 }
 
-/// Capture `rect` (screen points; `None` = whole display) as packed RGBA with
-/// its pixel size.
+/// `rect` (screen points; `None` is the whole display) as packed RGBA, with its
+/// size in pixels.
 pub fn grab_region_rgba(rect: Option<(i32, i32, i32, i32)>) -> Result<(Vec<u8>, usize, usize), CoreError> {
     let (full, w, h, scale) = grab_rgba()?;
     let Some((l, t, r, b)) = rect else { return Ok((full, w, h)) };

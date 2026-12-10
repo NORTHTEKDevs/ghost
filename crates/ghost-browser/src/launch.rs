@@ -135,9 +135,9 @@ fn search_path(path: &std::ffi::OsStr, names: &[&str]) -> Option<PathBuf> {
     })
 }
 
-/// macOS installs browsers as app bundles, not on PATH: the executable inside
-/// `/Applications/<bundle>/Contents/MacOS/` (also checked under `~/Applications`).
-/// Keyed by the same short names as `KNOWN_BROWSERS`.
+/// macOS installs browsers as app bundles, not on PATH: the executable sits in
+/// `<bundle>/Contents/MacOS/`, under `/Applications` or `~/Applications`. Keyed by
+/// the same short names as `KNOWN_BROWSERS`.
 #[cfg(target_os = "macos")]
 fn macos_bundle_exes(name: &str) -> &'static [&'static str] {
     match name {
@@ -163,9 +163,8 @@ fn locate_macos_bundle(name: &str) -> Option<PathBuf> {
 }
 
 /// Where a known browser is installed, if it is.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn locate(name: &str, spec: &KnownBrowser) -> Option<PathBuf> {
-    #[cfg(not(target_os = "macos"))]
-    let _ = name;
     #[cfg(windows)]
     {
         install_roots()

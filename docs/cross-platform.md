@@ -5,15 +5,16 @@ Ghost ships as three versions that share one contract (`crates/ghost-platform`):
 | Platform | Status | Engine |
 | --- | --- | --- |
 | **Windows** | ✅ full, verified | `ghost-core` / `ghost-session` — Win32 UI Automation, SendInput + posted window messages, DXGI/GDI capture |
-| **macOS** | 🚧 scaffold (not functional) | native backend on Accessibility + CGEvent + ScreenCaptureKit — to be built on a Mac |
+| **macOS** | 🚧 partial; discovery, act-then-verify and display capture verified live on one Mac | `ghost-macos` — Accessibility `AXUIElement` and CoreGraphics capture; CGEvent input, clipboard, window capture and OCR not built. See [macos-build.md](macos-build.md) |
 | **Linux** | ✅ functional; X11 + AT-SPI2 verified by live CI tests, Wayland paths unverified | `ghost-linux` — AT-SPI2 over D-Bus, XTEST / RemoteDesktop portal / uinput, X11 `GetImage` / Screenshot portal. See [linux-fedora.md](linux-fedora.md) |
 
 Windows remains the most capable. Linux is functional: its engine (`ghost-linux`)
 is implemented and its X11 + AT-SPI2 paths are verified by a live CI suite that
 drives a real GTK application on a synthesised desktop — the Wayland portal paths
 are implemented but not yet verified on hardware, and are not claimed. macOS is
-still a compiling scaffold with a precise implementation map, and must be built
-and **verified on a Mac**. Nothing here claims to work on an OS it hasn't been
+partial: element discovery, act-then-verify and display capture are verified on
+one Mac, and the rest is an explicit `Unsupported` until it is built and
+**verified on a Mac**. Nothing here claims to work on an OS it hasn't been
 tested on.
 
 ## The contract
@@ -45,7 +46,8 @@ one — the application performs the operation through its own toolkit, so there
 nothing to raise and no pointer to move. `BackgroundDispatch` is therefore
 claimed on Linux, on the strength of live tests that write text through
 `EditableText` and invoke a button through `Action.DoAction` with observable
-effects. On macOS it remains **unknown → measure**.
+effects. On macOS it is claimed on the strength of a live test that acts on a window
+behind another and checks that the foreground and the pointer did not move.
 
 ## How to finish a platform (on that OS)
 
@@ -73,5 +75,5 @@ Linux got past it without a Linux box because the whole engine is **pure Rust**
 (`atspi`/`zbus`, `x11rb`, `ashpd`, `evdev`), so it cross-compiles and type-checks
 from Windows, and because CI can synthesise a real desktop (Xvfb + D-Bus +
 `at-spi-bus-launcher`) and run live tests against a real GTK application. macOS
-has no equivalent escape hatch — its APIs are Objective-C FFI and its runners are
-not free to synthesise — so it stays a scaffold until a Mac is in the loop.
+has no equivalent escape hatch — its runners cannot be granted the Accessibility
+permission — so its live tests run on a Mac, not in CI.

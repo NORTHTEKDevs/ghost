@@ -390,35 +390,46 @@ fn capture_probe() -> Result<usize, String> {
 
 #[cfg(target_os = "macos")]
 pub fn run_checks() -> Vec<Check> {
-    use ghost_macos::{capture::display::screen_capture_trusted, uia::ax::is_trusted};
+    use crate::engine::{capture::display::screen_capture_trusted, uia::ax::is_trusted};
+
     let mut out = Vec::new();
+
     out.push(Check::new(
         "platform",
         Status::Warn,
-        "macOS engine is a first slice: AXUIElement discovery/act/verify and display capture; \
-         keyboard/mouse input, clipboard, window capture and OCR are not implemented (see MACOS-REPORT.md)",
+        "macOS engine is partial: AXUIElement discovery, act and verify, and display capture. \
+         Keyboard and mouse input, clipboard, window capture and OCR are not implemented \
+         (see docs/macos-build.md)",
     ));
-    // The grant belongs to the app that launched this process (terminal / MCP host).
+
+    // macOS attaches both grants to the app that launched this process (the
+    // terminal or MCP host), not to the ghost binary.
     out.push(if is_trusted() {
-        Check::new("accessibility", Status::Pass, "this process's launching app is trusted for Accessibility")
+        Check::new("accessibility", Status::Pass, "the launching app is trusted for Accessibility")
     } else {
         Check::new(
             "accessibility",
             Status::Fail,
-            "not trusted: desktop discovery and actions will fail with kAXErrorAPIDisabled. Grant Accessibility to \
-             the app that launched ghost (System Settings > Privacy & Security > Accessibility), then restart it",
+            "not trusted: element discovery and actions fail with kAXErrorAPIDisabled. Grant \
+             Accessibility to the app that launched ghost (System Settings > Privacy & Security \
+             > Accessibility), then restart it",
         )
     });
+
+    // Without Screen Recording macOS returns wallpaper, not an error, so the
+    // capture itself cannot be probed: ask for the grant instead.
     out.push(if screen_capture_trusted() {
-        Check::new("screen recording", Status::Pass, "granted: screenshots and screen-delta verification see real windows")
+        Check::new("screen recording", Status::Pass, "granted: screenshots show real windows")
     } else {
         Check::new(
             "screen recording",
             Status::Warn,
-            "not granted: macOS returns wallpaper only, so screenshots and screen-delta verification are blind. \
-             Grant it in System Settings > Privacy & Security > Screen & System Audio Recording",
+            "not granted: macOS returns wallpaper only, so screenshots and screen-delta \
+             verification are blind. Grant it in System Settings > Privacy & Security > \
+             Screen & System Audio Recording",
         )
     });
+
     out
 }
 
@@ -427,7 +438,7 @@ pub fn run_checks() -> Vec<Check> {
     vec![Check::new(
         "platform",
         Status::Fail,
-        "Ghost's engine supports Windows and Linux; macOS is not implemented",
+        "Ghost's engine supports Windows, Linux and macOS",
     )]
 }
 
