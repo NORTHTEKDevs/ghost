@@ -398,8 +398,8 @@ pub fn run_checks() -> Vec<Check> {
         "platform",
         Status::Warn,
         "macOS engine is partial: AXUIElement discovery, act and verify, and display capture. \
-         Keyboard and mouse input, clipboard, window capture and OCR are not implemented \
-         (see docs/macos-build.md)",
+         Keyboard and mouse input and the clipboard are implemented but not yet verified on a \
+         real desktop; window capture and OCR are not implemented (see docs/macos-report.md)",
     ));
 
     // macOS attaches both grants to the app that launched this process (the

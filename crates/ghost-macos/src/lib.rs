@@ -16,13 +16,20 @@
 //! own act-then-verify (re-read the control, diff the screen) runs on top of
 //! them unchanged.
 //!
+//! **Implemented, unit-tested, not yet verified live** (so not claimed as
+//! capabilities): CGEvent keyboard and mouse input (`input::keyboard`,
+//! `input::mouse`; Accessibility-gated, an error without the grant) and
+//! clipboard text through `pbcopy`/`pbpaste` (`system::clipboard`). See the
+//! UNVERIFIED list in `docs/macos-report.md`.
+//!
 //! **What is still not implemented** and returns
 //! `Err(CoreError::Unsupported { .. })` -- never `Ok(())`, never a default
-//! struct dressed up as a result: CGEvent keyboard and mouse input, the
-//! clipboard, per-window capture (ScreenCaptureKit), marked captures, OCR
-//! (Vision.framework), and `AXObserver` events (so `EventBus` never fires and
-//! callers fall back to polling, as on Linux). See `docs/macos-build.md` and
-//! `crates/ghost-platform/src/macos.rs` for the map.
+//! struct dressed up as a result: per-window capture (ScreenCaptureKit),
+//! marked captures, OCR (Vision.framework), background (no-focus) input
+//! (`BackgroundClicker`), and `AXObserver` events (so `EventBus` never fires
+//! and callers fall back to polling, as on Linux). There is no physical stop
+//! hotkey. See `docs/macos-build.md` and `crates/ghost-platform/src/macos.rs`
+//! for the map.
 //!
 //! **Permissions** (macOS attaches them to the app that launched the process,
 //! not to the `ghost` binary): Accessibility for everything under `uia`;

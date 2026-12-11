@@ -25,9 +25,11 @@ tokio = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# AXUIElement (ApplicationServices) and display capture (CoreGraphics).
+# AXUIElement (ApplicationServices); display capture and CGEvent input
+# (CoreGraphics). `highsierra` only declares CGEventCreateScrollWheelEvent2
+# (macOS 10.13+); it adds no dependency.
 core-foundation = "0.10"
-core-graphics = "0.25"
+core-graphics = { version = "0.25", features = ["highsierra"] }
 # Already in the tree through core-graphics: the raw CGImageRef for
 # CGImageGetBitmapInfo, which core-graphics does not wrap.
 foreign-types = "0.5"

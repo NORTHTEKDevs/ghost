@@ -82,17 +82,12 @@ pub fn register_emergency_stop() -> Result<(), crate::error::CoreError> {
     Ok(())
 }
 
-/// Release every modifier key, unconditionally.
-///
-/// On Windows/Linux this sends real key-up events because real key-down
-/// events could have been sent (a stuck Ctrl/Shift/Alt from an interrupted
-/// `ghost_key` would otherwise corrupt all later input). On macOS nothing in
-/// this crate ever sends a synthetic key event -- every keyboard/mouse
-/// primitive below returns `CoreError::Unsupported` before touching
-/// anything -- so there is no modifier that could be physically stuck. A
-/// no-op here is not a fake "I released your keys"; it is the correct
-/// consequence of never having pressed any.
-pub fn release_all_modifiers() {}
+/// Release every modifier key Ghost holds down (`keyboard::key_down`), so an
+/// interrupted `ghost_key` cannot leave Cmd/Ctrl/Shift/Alt stuck and corrupt
+/// all later input. Called by the emergency stop.
+pub fn release_all_modifiers() {
+    super::keyboard::release_held_modifiers();
+}
 
 #[cfg(test)]
 mod tests {

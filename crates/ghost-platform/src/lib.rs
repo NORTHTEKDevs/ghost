@@ -166,7 +166,7 @@ pub fn capabilities_for(platform: Platform) -> Capabilities {
                 Feature::StructuredSnapshot,
                 Feature::Screenshot,
             ],
-            status: "partial: AXUIElement discovery/act/verify + display capture verified live on one AppKit app; CGEvent input, window capture, OCR not implemented; no physical stop hotkey (Ctrl+Alt+G is not armed on macOS, use ghost_stop)",
+            status: "partial: AXUIElement discovery/act/verify + display capture verified live on one AppKit app; CGEvent key/mouse input and clipboard implemented but not yet verified live (not claimed); window capture, OCR not implemented; no physical stop hotkey (Ctrl+Alt+G is not armed on macOS, use ghost_stop)",
         },
         // Verified on real Linux, not asserted: the live AT-SPI suite
         // (crates/ghost-linux/tests/live_atspi.rs) runs in CI against a real GTK
