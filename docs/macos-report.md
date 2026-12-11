@@ -305,7 +305,8 @@ So the AX half works on macOS 27.0.1 as well. The test binary was built on
   unrelated button whose name merely contained "7" (a button on a web page
   in another browser). It was harmless, but it is exactly the
   "acts on the wrong thing" failure; the Windows engine has the same fallback.
-  Scoping an action to a window (`app`/`hwnd`) avoids it. Not changed here.
+  Scoping an action to a window (`app`/`hwnd`) avoids it. Not changed here;
+  fixed for macOS in the follow-up, see section 12.
 - Whether `ghost doctor`'s two new checks give the right answer when the
   launching app is something other than a terminal.
 
@@ -402,3 +403,42 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p ghost-macos --test live_ax -- --ignored --nocapture --test-threads=1
 ```
+
+## 12. Follow-up (macos-support-v2): review fixes and more of the engine
+
+This branch carries the work above unchanged (Mark Kasdorf's commits, author
+kept) and adds the following, one commit each, every one with tests.
+
+| Change | What it does | How it is tested |
+| --- | --- | --- |
+| Scoped name/role lookup | With no window named, `find_by_name_fast` / `find_by_role_fast` / `describe_screen_fast` search the focused window only and return not found; there is no every-app fallback any more. `UiaTier` searches its own window when it has one. This closes the "pressed another app's button" hazard in section 7 on macOS. | Unit test on the selection logic with fake windows (never returns a background window's match); a source guard that the fast lookups never walk every app; `UiaTier` test; `#[ignore]` live test `an_unscoped_lookup_never_presses_a_background_apps_button` |
+| Capture fails closed | Without Screen Recording, capture returns `CaptureFailed` naming the permission instead of returning the wallpaper. The pixel format is checked: 8-bit 32 bpp with alpha first or last in either byte order is converted; float, packed and 16-bit formats are rejected with a clear error. | Five unit tests on the pixel-format and conversion logic |
+| Emergency stop | A stopped shell's process group is ended with `killpg(pgid, SIGKILL)` on Linux and macOS (no `/bin/kill` process); group 0 and 1 are refused. Windows is unchanged. | Unix tests that start `sleep` through the shell path and prove both `op=kill` and a stop end it (ran on the macOS CI runner) |
+| No physical stop hotkey | `ghost-platform` status and `ghost doctor` say plainly that macOS has no Ctrl+Alt+G hotkey and that `ghost_stop` is the stop. | Platform and doctor tests |
+| macOS CI job | `macos-latest`: build, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. Live tests stay `#[ignore]`. | The job itself |
+| CGEvent input | Typing (Unicode strokes; newline and tab as Return and Tab keys), key presses with modifiers, held modifiers released on stop, click, double click, drag and scroll, posted at the HID tap. Fails with an Accessibility error before posting anything when the process is not trusted. | Key-name table, modifier flags, stroke and step plans, and the built `CGEvent`s (type, key code, flags, click state, scroll axes) are unit-tested |
+| Clipboard | `/usr/bin/pbcopy` and `/usr/bin/pbpaste` by absolute path, UTF-8 locale, bounded 5 s wait. | Round trip on CI (saves and restores the clipboard); path/env test everywhere |
+
+### UNVERIFIED in this follow-up
+
+None of these has been run against a real, granted desktop. `ghost-platform`
+therefore does not claim key input or edit shortcuts for macOS.
+
+- **CGEvent delivery**: that typed text, key presses, clicks, double clicks,
+  drags and scrolls actually arrive in a real app. The unit tests prove the
+  events are built correctly, not that the window server delivers them.
+- **Scroll direction**, especially the horizontal sign, and the scroll step size.
+- **Modifier stamping**: that apps see Cmd/Shift/Option on events that carry the
+  flags, and that `release_held_modifiers` leaves no key logically held.
+- **`clear_focused_field`** (Cmd+A, Delete) in real text fields, secure fields
+  and web views.
+- **pbcopy/pbpaste** on a user's Mac (non-ASCII text, very large text); CI only
+  proves a round trip on GitHub's runner.
+- **The live negative lookup test** (`an_unscoped_lookup_never_presses_a_background_apps_button`,
+  which brings Finder to the front) has not been run.
+- **Capture pixel formats** on HDR / wide-gamut displays: such a display may
+  return a format the new check rejects, which would now be a clear error
+  rather than wrong colours.
+- Section 7's note on the full-desktop fallback walk no longer applies: the
+  fallback was removed, so the lookup on a busy desktop is the focused window
+  only.
