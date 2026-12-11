@@ -20,9 +20,11 @@
 //! cross-process primitive without either a C dependency or unsafe
 //! platform-specific IPC this crate does not add), and it is not bound to a
 //! physical Ctrl+Alt+G keypress (no global hotkey capture without
-//! Accessibility). Both are honestly reported as absent by
-//! `crates/ghost-platform/src/macos.rs`'s empty `supported` list; nothing
-//! here claims otherwise.
+//! Accessibility). There is no capability `Feature` for either; the missing
+//! hotkey is stated in the macOS status string
+//! (`ghost_platform::capabilities_for(Platform::MacOS).status`) and as a
+//! warning in `ghost doctor`, both covered by tests. Nothing here claims
+//! otherwise.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -74,8 +76,8 @@ pub fn reset_stop() {
 /// The part of "emergency stop" that macOS can actually deliver today (the
 /// in-process flag, reachable via `ghost_stop` over MCP) IS installed for
 /// real by the mere existence of `STOP_FLAG`; the part it cannot deliver (a
-/// physical hotkey) is reported absent by `ghost-platform`'s capability list,
-/// not silently promised here.
+/// physical hotkey) is reported absent by the macOS status string in
+/// `ghost-platform` and by `ghost doctor`, not silently promised here.
 pub fn register_emergency_stop() -> Result<(), crate::error::CoreError> {
     Ok(())
 }

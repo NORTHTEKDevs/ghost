@@ -430,7 +430,22 @@ pub fn run_checks() -> Vec<Check> {
         )
     });
 
+    out.push(macos_emergency_stop_check());
+
     out
+}
+
+/// macOS has no global stop hotkey: grabbing Ctrl+Alt+G system-wide needs a
+/// CGEventTap, which Ghost does not install. Say so, so nobody counts on a
+/// physical stop that is not armed. Pure, so it is tested on every host.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn macos_emergency_stop_check() -> Check {
+    Check::new(
+        "emergency stop",
+        Status::Warn,
+        "no physical stop hotkey on macOS: Ctrl+Alt+G is not armed. Stop an agent with ghost_stop \
+         over MCP (it also ends the shells Ghost started)",
+    )
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -445,6 +460,26 @@ pub fn run_checks() -> Vec<Check> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The macOS doctor says there is no physical stop hotkey and names the
+    /// stop that does work; a missing hotkey is a warning, not a failure.
+    #[test]
+    fn the_macos_stop_check_says_there_is_no_hotkey() {
+        let c = macos_emergency_stop_check();
+        assert_eq!(c.name, "emergency stop");
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("no physical stop hotkey"), "{}", c.detail);
+        assert!(c.detail.contains("ghost_stop"), "{}", c.detail);
+    }
+
+    /// And it is one of the checks the macOS doctor runs.
+    #[test]
+    fn the_macos_doctor_runs_the_stop_check() {
+        let src = include_str!("doctor.rs");
+        let start = src.find("#[cfg(target_os = \"macos\")]\npub fn run_checks()").expect("macOS run_checks");
+        let body = &src[start..start + src[start..].find("\n}\n").expect("end")];
+        assert!(body.contains("out.push(macos_emergency_stop_check());"), "{body}");
+    }
 
     #[test]
     fn no_open_windows_warns_rather_than_fails() {

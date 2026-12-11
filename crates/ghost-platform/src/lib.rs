@@ -7,8 +7,9 @@
 //!   X11 + AT-SPI2 paths are verified by a live CI suite against a real GTK
 //!   application; the Wayland portal paths are implemented but not yet
 //!   verified, and are not claimed.
-//! - **macOS** — scaffolded; native backend built on Accessibility + CGEvent +
-//!   ScreenCaptureKit (to be implemented and verified on a Mac).
+//! - **macOS** - partial (`ghost-macos`): Accessibility (`AXUIElement`)
+//!   discovery, act and verify, and CoreGraphics display capture, verified live
+//!   on a Mac; see `docs/macos-report.md`. No physical stop hotkey.
 //!
 //! This crate defines the shared vocabulary (types), the [`Feature`]/[`Capabilities`]
 //! model that says what Ghost can do on each OS *today*, and the [`Backend`] trait
@@ -17,8 +18,8 @@
 //!
 //! Honesty: a backend reports `is_functional() == true` only after its native
 //! code has been exercised on that OS, and `supported` lists only the features
-//! something actually verified. macOS reports false. See
-//! `docs/cross-platform.md` for the implementation map.
+//! something actually verified. See `docs/cross-platform.md` for the
+//! implementation map.
 
 use serde::{Deserialize, Serialize};
 
@@ -165,7 +166,7 @@ pub fn capabilities_for(platform: Platform) -> Capabilities {
                 Feature::StructuredSnapshot,
                 Feature::Screenshot,
             ],
-            status: "partial: AXUIElement discovery/act/verify + display capture verified live on one AppKit app; CGEvent input, window capture, OCR not implemented",
+            status: "partial: AXUIElement discovery/act/verify + display capture verified live on one AppKit app; CGEvent input, window capture, OCR not implemented; no physical stop hotkey (Ctrl+Alt+G is not armed on macOS, use ghost_stop)",
         },
         // Verified on real Linux, not asserted: the live AT-SPI suite
         // (crates/ghost-linux/tests/live_atspi.rs) runs in CI against a real GTK
@@ -243,6 +244,15 @@ mod tests {
         assert!(!caps.supports(Feature::KeyInput));
         assert!(!caps.supports(Feature::EditShortcuts));
         assert!(!caps.supports(Feature::VisionGrounding));
+    }
+
+    /// macOS has no global Ctrl+Alt+G (that needs a CGEventTap), and the
+    /// status says so: a user must not believe a physical stop is armed.
+    #[test]
+    fn macos_status_says_there_is_no_physical_stop_hotkey() {
+        let status = capabilities_for(Platform::MacOS).status;
+        assert!(status.contains("no physical stop hotkey"), "{status}");
+        assert!(status.contains("ghost_stop"), "{status}");
     }
 
     #[test]
