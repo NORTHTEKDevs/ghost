@@ -247,3 +247,35 @@ fn fast_lookup_does_not_walk_other_apps() {
     assert_eq!(hit.native_window_handle(), b.hwnd, "found the button in the wrong window");
     assert!(took < Duration::from_millis(1000), "fast lookup waited on the frozen app: {took:?}");
 }
+
+/// Regression for the act-on-the-wrong-app hazard: with another app in front,
+/// a lookup that names no window must not find (and so must never press) the
+/// background app's "Approve" button. Naming the window still reaches it.
+#[test]
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn an_unscoped_lookup_never_presses_a_background_apps_button() {
+    let app = launch();
+    // Finder is always running and has no "Approve" button: bring it to the front.
+    let st = Command::new("/usr/bin/open").args(["-a", "Finder"]).status().expect("open -a Finder");
+    assert!(st.success());
+    let t0 = Instant::now();
+    while ghost_macos::system::window_pid(foreground_window()) == app.child.id() {
+        assert!(t0.elapsed() < Duration::from_secs(5), "setup: Finder never came to the front");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let status_before = reread(&app, "Approval status", "text");
+    let tree = UiaTree::new().unwrap();
+    for name in ["Approve", "Approv", "Invoice"] {
+        let hit = tree.find_by_name_fast(name).expect("lookup");
+        let pid = hit.as_ref().map(|e| ghost_macos::system::window_pid(e.native_window_handle()));
+        println!("LIVE unscoped {name:?} with Finder in front: hit in pid {pid:?}");
+        assert!(
+            pid != Some(app.child.id()),
+            "an unscoped lookup for {name:?} returned the background app's element"
+        );
+    }
+    assert!(tree.find_by_role_fast("edit").unwrap().is_none_or(|e| e.native_window_handle() != app.hwnd));
+    assert_eq!(reread(&app, "Approval status", "text"), status_before, "the background app was acted on");
+    // Naming the window is how a caller reaches it on purpose.
+    assert!(tree.find_by_name_in_hwnd(app.hwnd, "Approve").unwrap().is_some());
+}

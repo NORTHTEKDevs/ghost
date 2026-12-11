@@ -84,13 +84,14 @@ fn collect(windows: &[(Ax, isize)], cap: usize, mut pred: impl FnMut(&UiaElement
 
 /// Best of several name matches: an exact (case-insensitive) match beats a
 /// substring match, and among equals an interactive control beats a label --
-/// a form's "Invoice" caption must not shadow its "Invoice" field.
-fn pick_by_name(hits: Vec<UiaElement>, name: &str) -> Option<UiaElement> {
+/// a form's "Invoice" caption must not shadow its "Invoice" field. `label`
+/// gives an item's (name, role), so the ranking is testable without AX.
+fn pick_by_name<T>(hits: Vec<T>, name: &str, label: impl Fn(&T) -> (String, String)) -> Option<T> {
     let want = name.to_lowercase();
     hits.into_iter()
         .map(|e| {
-            let n = e.name().to_lowercase();
-            let rank = (n != want, !INTERACTIVE_ROLES.contains(&e.role_name()));
+            let (n, role) = label(&e);
+            let rank = (n.to_lowercase() != want, !INTERACTIVE_ROLES.contains(&role.as_str()));
             (rank, e)
         })
         .min_by_key(|(rank, _)| *rank)
@@ -99,21 +100,33 @@ fn pick_by_name(hits: Vec<UiaElement>, name: &str) -> Option<UiaElement> {
 
 fn find_name(windows: &[(Ax, isize)], name: &str) -> Option<UiaElement> {
     let want = name.to_lowercase();
-    pick_by_name(collect(windows, 64, |e| e.name().to_lowercase().contains(&want)), name)
+    let hits = collect(windows, 64, |e| e.name().to_lowercase().contains(&want));
+    pick_by_name(hits, name, |e| (e.name(), e.role_name().to_string()))
+}
+
+/// The windows a lookup that names no window may search: the frontmost app's
+/// focused window, and nothing else. There is deliberately no fallback to
+/// every app's windows: a substring hit there (another app's "7" or
+/// "Approve") would be pressed instead of failing, which is the
+/// act-on-the-wrong-app hazard. A caller that means another window names it
+/// (`*_in_hwnd`). No focused window means nothing to search.
+fn unscoped_scope<W>(focused: Option<W>) -> Vec<W> {
+    focused.into_iter().collect()
 }
 
 fn find_role(windows: &[(Ax, isize)], role: &str) -> Option<UiaElement> {
     collect(windows, 1, |e| role_matches(role, e)).into_iter().next()
 }
 
-/// The frontmost app's focused window (empty if there is none).
-fn focused_windows() -> Result<Vec<(Ax, isize)>, ax::AXError> {
-    Ok(ax::focused_window()?
-        .map(|w| {
-            let h = ax::intern_window(&w);
-            vec![(w, h)]
-        })
-        .unwrap_or_default())
+/// The search scope of a lookup that names no window (see [`unscoped_scope`]).
+/// A failed focus query (no Accessibility grant) is an error, not an empty
+/// scope that would read as "searched, found nothing".
+fn focused_windows() -> Result<Vec<(Ax, isize)>, CoreError> {
+    let focused = ax::focused_window().map_err(|e| ax::ax_error(e, "AXFocusedWindow"))?;
+    Ok(unscoped_scope(focused.map(|w| {
+        let h = ax::intern_window(&w);
+        (w, h)
+    })))
 }
 
 fn window_for(hwnd: isize) -> Result<Vec<(Ax, isize)>, CoreError> {
@@ -136,10 +149,13 @@ impl UiaTree {
         Ok(Self { _private: () })
     }
 
+    /// Every window of every app. No act path uses this (they use the `_fast`
+    /// or `_in_hwnd` lookups); it is kept for API parity with the other engines.
     pub fn find_by_name(&self, name: &str) -> Result<Option<UiaElement>, CoreError> {
         Ok(find_name(&windows_all()?, name))
     }
 
+    /// Every window of every app; see [`Self::find_by_name`].
     pub fn find_by_role(&self, role: &str) -> Result<Option<UiaElement>, CoreError> {
         Ok(find_role(&windows_all()?, role))
     }
@@ -152,27 +168,21 @@ impl UiaTree {
         Ok(find_role(&window_for(hwnd)?, role))
     }
 
-    /// Foreground window first, then every window, as `ghost-core`'s
-    /// `find_by_name_fast` does. The order matters here: a full walk costs
-    /// about 2.4 ms per node of every app's windows.
+    /// The frontmost app's focused window only, like `ghost-linux`: `None`
+    /// when the name is not there, never a hit from another app (see
+    /// [`unscoped_scope`]). To act on another window, name it.
     pub fn find_by_name_fast(&self, name: &str) -> Result<Option<UiaElement>, CoreError> {
-        if let Some(hit) = find_name(&focused_windows().unwrap_or_default(), name) {
-            return Ok(Some(hit));
-        }
-        self.find_by_name(name)
+        Ok(find_name(&focused_windows()?, name))
     }
 
+    /// The focused window only; see [`Self::find_by_name_fast`].
     pub fn find_by_role_fast(&self, role: &str) -> Result<Option<UiaElement>, CoreError> {
-        if let Some(hit) = find_role(&focused_windows().unwrap_or_default(), role) {
-            return Ok(Some(hit));
-        }
-        self.find_by_role(role)
+        Ok(find_role(&focused_windows()?, role))
     }
 
     /// The frontmost app's focused window only: what the human is looking at.
     pub fn describe_screen_fast(&self) -> Result<Vec<ElementDescriptor>, CoreError> {
-        let ws = focused_windows().map_err(|e| ax::ax_error(e, "AXFocusedWindow"))?;
-        Ok(describe(&ws))
+        Ok(describe(&focused_windows()?))
     }
 
     pub fn describe_screen(&self, window_name: Option<&str>) -> Result<Vec<ElementDescriptor>, CoreError> {
@@ -392,6 +402,69 @@ mod tests {
         // and the CDP browser tools keep working; the AX grant is only needed
         // once a desktop query actually runs.
         UiaTree::new().expect("UiaTree::new must succeed so GhostSession can construct");
+    }
+
+    /// A fake window: its handle and its elements as (name, role).
+    struct FakeWindow {
+        hwnd: isize,
+        elements: Vec<(&'static str, &'static str)>,
+    }
+
+    /// The fast lookup's selection over fake windows: scope, substring
+    /// candidates, then the ranking, exactly as `find_name` composes them.
+    fn fast_pick(focused: Option<&FakeWindow>, name: &str) -> Option<(isize, &'static str, &'static str)> {
+        let want = name.to_lowercase();
+        let hits: Vec<(isize, &str, &str)> = unscoped_scope(focused)
+            .into_iter()
+            .flat_map(|w| w.elements.iter().map(move |&(n, r)| (w.hwnd, n, r)))
+            .filter(|(_, n, _)| n.to_lowercase().contains(&want))
+            .collect();
+        pick_by_name(hits, name, |&(_, n, r)| (n.to_string(), r.to_string()))
+    }
+
+    /// Regression (review finding 1): the target name is absent from the
+    /// focused window but present, even as an exact match, in another app's
+    /// window. The lookup must come back empty, never with the other app's
+    /// button, because the caller would press it.
+    #[test]
+    fn an_unscoped_lookup_never_returns_another_apps_button() {
+        let front = FakeWindow { hwnd: 1, elements: vec![("Calculator", "window"), ("17", "text")] };
+        let other_app = FakeWindow { hwnd: 2, elements: vec![("7", "button"), ("Approve", "button")] };
+        // `other_app` is never offered to the lookup: only the focused window is in scope.
+        assert_eq!(unscoped_scope(Some(&front)).len(), 1);
+        assert_eq!(fast_pick(Some(&front), "Approve"), None);
+        // "7" is a substring of the focused window's "17": that may match, the
+        // other app's exact "7" must not.
+        assert_eq!(fast_pick(Some(&front), "7"), Some((1, "17", "text")));
+        assert!(fast_pick(Some(&other_app), "7").is_some(), "control: the fake search does find it when in scope");
+        // No focused window: nothing is searched at all.
+        assert!(unscoped_scope::<&FakeWindow>(None).is_empty());
+        assert_eq!(fast_pick(None, "Approve"), None);
+    }
+
+    /// The `_fast` lookups go through the focused-window scope only and never
+    /// call the every-app walk, so the hazard cannot come back unnoticed.
+    #[test]
+    fn the_fast_lookups_never_walk_every_app() {
+        let src = include_str!("tree.rs");
+        for sig in ["pub fn find_by_name_fast(", "pub fn find_by_role_fast(", "pub fn describe_screen_fast("] {
+            let start = src.find(sig).unwrap_or_else(|| panic!("{sig} not found"));
+            let body = &src[start..start + src[start..].find("\n    }\n").expect("end of fn")];
+            assert!(body.contains("focused_windows()?"), "{sig} is not scoped to the focused window:\n{body}");
+            for global in ["windows_all(", "find_by_name(", "find_by_role(", "windows_named("] {
+                assert!(!body.contains(global), "{sig} walks every app via {global}:\n{body}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_exact_name_beats_a_substring_and_a_control_beats_a_label() {
+        let label = |&(n, r): &(&str, &str)| (n.to_string(), r.to_string());
+        let hits = vec![("Approve all", "button"), ("Approve", "text"), ("approve", "button")];
+        assert_eq!(pick_by_name(hits, "Approve", label), Some(("approve", "button")));
+        let hits = vec![("Approve all", "button"), ("Approve", "text")];
+        assert_eq!(pick_by_name(hits, "Approve", label), Some(("Approve", "text")));
+        assert_eq!(pick_by_name(Vec::<(&str, &str)>::new(), "x", label), None);
     }
 
     #[test]
