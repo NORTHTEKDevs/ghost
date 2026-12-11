@@ -63,7 +63,7 @@ Three steps: install, connect your client, try it.
 ### 1. Install
 
 Runs on Windows 10 (build 19041+) and 11, and Linux x86_64 (X11 verified,
-Wayland not yet). No macOS yet: see [platform support](#platform-support).
+Wayland not yet). macOS is partial: see [platform support](#platform-support).
 
 Pick one route: **[Claude Desktop](#claude-desktop)** (no terminal),
 **[Windows](#windows)** or **[Linux](#linux)**.
@@ -366,7 +366,7 @@ control works and what was measured: [background mode](docs/background-mode.md).
 | **Windows** | Full and verified on 10 (build 19041+) and 11. UI Automation, posted window messages, hidden desktops, DXGI/GDI capture. |
 | **Linux&nbsp;X11** | Functional, verified by live CI tests against a real GTK app. AT-SPI2, XTEST, X11 capture. |
 | **Linux&nbsp;Wayland** | Implemented, not yet verified on hardware. Same AT-SPI2 layer; input and capture through portals or uinput. Run `ghost doctor` first and please file what you find. |
-| **macOS** | Not yet. A compiling scaffold with an implementation map. |
+| **macOS** | Partial, verified live on one Mac. `AXUIElement` discovery, `AXPress` / `AXValue` actions with per-action verify, window control, display capture. Implemented but not yet verified live (not claimed): CGEvent keyboard and mouse input, clipboard. Not implemented: per-window capture, OCR, a physical stop hotkey (use `ghost_stop`). Needs the Accessibility and Screen Recording permissions; `ghost doctor` checks both. See the [macOS report](docs/macos-report.md). |
 
 The focus policy and hidden desktops are Windows features. The browser tools
 need a Chromium-family browser (Chrome, Edge, Brave or Comet). Full matrix:

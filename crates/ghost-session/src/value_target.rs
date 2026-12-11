@@ -134,7 +134,6 @@ pub(crate) fn find_value_element(
 /// The editable control after the `label`-th name match of `query`. The
 /// whole-window walk visits the same tree in the same order as the name
 /// lookup, so the `label`-th name match there is the same element.
-#[cfg(not(target_os = "macos"))]
 fn field_after_label(
     tree: &crate::engine::uia::tree::UiaTree,
     hwnd: isize,
@@ -156,19 +155,6 @@ fn field_after_label(
     };
     let after: Vec<&str> = all[pos + 1..].iter().take(LABEL_REACH).map(role_of).collect();
     Ok(following_editable(&after, role_filter, alias).and_then(|k| all.into_iter().nth(pos + 1 + k)))
-}
-
-/// macOS has no whole-window walk: the label is read itself.
-#[cfg(target_os = "macos")]
-fn field_after_label(
-    _tree: &crate::engine::uia::tree::UiaTree,
-    _hwnd: isize,
-    _query: &str,
-    _label: usize,
-    _role_filter: Option<&str>,
-    _alias: &dyn Fn(&str, &str) -> bool,
-) -> Result<Option<crate::engine::uia::element::UiaElement>> {
-    Ok(None)
 }
 
 #[cfg(test)]

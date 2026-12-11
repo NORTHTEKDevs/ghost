@@ -3,11 +3,10 @@
 //! `Verification` and `compute_verification` do pure arithmetic over two
 //! already-captured RGBA buffers -- no OS call anywhere in them -- so they
 //! are ported verbatim from `ghost_core::capture::verify`, not stubbed.
-//! `capture_region_raw` is the one function here that DOES need an OS call
-//! (ScreenCaptureKit), so it honestly refuses; `compute_verification` still
-//! works correctly on whatever pixels a caller hands it directly (useful for
-//! testing the delta math independent of capture, exactly as ghost-core's own
-//! test suite does).
+//! `capture_region_raw` is the one function here that needs an OS call
+//! (CoreGraphics, see `display.rs`); `compute_verification` works on whatever
+//! pixels a caller hands it, so the delta math is testable without a capture,
+//! as in ghost-core's own test suite.
 
 use crate::error::CoreError;
 
@@ -83,9 +82,9 @@ pub fn compute_verification(
 }
 
 /// Capture a raw RGBA snapshot of `rect` (or the full screen if `None`).
-/// Needs ScreenCaptureKit -- out of scope here.
-pub fn capture_region_raw(_rect: Option<(i32, i32, i32, i32)>) -> Result<(Vec<u8>, usize, usize), CoreError> {
-    Err(CoreError::Unsupported { op: "capture_region_raw", needs: "ScreenCaptureKit" })
+/// Needs the Screen Recording permission.
+pub fn capture_region_raw(rect: Option<(i32, i32, i32, i32)>) -> Result<(Vec<u8>, usize, usize), CoreError> {
+    super::display::grab_region_rgba(rect)
 }
 
 #[cfg(test)]
@@ -111,11 +110,6 @@ mod tests {
         let v = compute_verification(&before, &after, 64, 64, true);
         assert!(v.changed);
         assert!(v.delta_score > 0.0);
-    }
-
-    #[test]
-    fn capture_region_raw_fails_honestly() {
-        assert!(matches!(capture_region_raw(None), Err(CoreError::Unsupported { .. })));
     }
 
     #[test]

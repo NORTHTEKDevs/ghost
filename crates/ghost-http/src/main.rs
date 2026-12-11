@@ -23,7 +23,9 @@ mod engine {
     pub use ghost_core::*;
     #[cfg(target_os = "linux")]
     pub use ghost_linux::*;
+    // Nothing here calls into the macOS engine: `system::dpi` is Windows and Linux only.
     #[cfg(target_os = "macos")]
+    #[allow(unused_imports)]
     pub use ghost_macos::*;
 }
 

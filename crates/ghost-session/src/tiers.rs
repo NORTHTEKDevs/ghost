@@ -133,7 +133,12 @@ impl<'s> GroundingTier for UiaTier<'s> {
         target: &'a Target,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TierResult> + Send + 'a>> {
         Box::pin(async move {
+            // A tier bound to a window searches that window only: a hit in
+            // another window would put the grounded rect (and the click) on
+            // the wrong app. Without one, the engine's unscoped lookup.
             let found = match target {
+                Target::Name(n) if self.hwnd != 0 => self.tree.find_by_name_in_hwnd(self.hwnd, n),
+                Target::Role(r) if self.hwnd != 0 => self.tree.find_by_role_in_hwnd(self.hwnd, r),
                 Target::Name(n) => self.tree.find_by_name_fast(n),
                 Target::Role(r) => self.tree.find_by_role_fast(r),
                 Target::Description(_) | Target::Text(_) | Target::Coords(_, _) => {
@@ -374,5 +379,20 @@ mod tests {
         assert_eq!(Tier::Uia.to_string(), "uia");
         assert_eq!(Tier::Ocr.to_string(), "ocr");
         assert_eq!(Tier::Vlm.to_string(), "vlm");
+    }
+
+    /// The UIA tier searches the window it is bound to, and only falls back to
+    /// the engine's unscoped lookup when it has none (hwnd 0). A whole-desktop
+    /// hit would ground the click on another app's element.
+    #[test]
+    fn the_uia_tier_searches_its_own_window() {
+        let src = include_str!("tiers.rs");
+        let start = src.find("impl<'s> GroundingTier for UiaTier<'s>").expect("UiaTier impl");
+        let body = &src[start..start + src[start..].find("let el = match found").expect("lookup")];
+        let scoped_name = body.find("if self.hwnd != 0 => self.tree.find_by_name_in_hwnd(self.hwnd, n)");
+        let scoped_role = body.find("if self.hwnd != 0 => self.tree.find_by_role_in_hwnd(self.hwnd, r)");
+        let unscoped = body.find("find_by_name_fast(").expect("unscoped arm");
+        assert!(scoped_name.is_some_and(|i| i < unscoped), "name lookup is not window-scoped first:\n{body}");
+        assert!(scoped_role.is_some_and(|i| i < unscoped), "role lookup is not window-scoped first:\n{body}");
     }
 }

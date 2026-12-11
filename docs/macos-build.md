@@ -1,5 +1,23 @@
 # Ghost on macOS
 
+**Status (10 Dec 2026): the first real build on a Mac has been run, and a first
+native slice exists.** `cargo build --workspace`, `cargo test --workspace` and
+clippy pass on macOS. Verified live on one Mac against one AppKit test app:
+element discovery (`AXUIElement`), `AXPress` and `AXValue` acts with the session
+layer's re-read verify, acting on a background window without moving the
+foreground or the pointer, window list/focus/state, and display capture. Not
+implemented, each an explicit `Unsupported`: CGEvent mouse and keyboard,
+clipboard, per-window capture, OCR, AX events. Unverified: any app other than
+the test app (Electron, SwiftUI, secure fields, menus, sheets). What happened,
+command by command, including what this page predicted wrongly, is in
+[macos-report.md](macos-report.md).
+
+Permissions belong to the app that launched `ghost` (your terminal or MCP host),
+not to the binary: Accessibility for discovery and actions, Screen & System
+Audio Recording for screenshots. `ghost doctor` checks both. The live suite is
+`cargo test -p ghost-macos --test live_ax -- --ignored --test-threads=1`; it
+needs Xcode's `swiftc`, or `GHOST_LIVE_APP` set to a prebuilt test app.
+
 **Status (21 Aug 2026): the known blocker is removed; the first real build on
 a Mac is the remaining test.** `crates/ghost-macos` now provides the engine
 `ghost-session` was missing, and `engine.rs` has a macOS arm. Verified from

@@ -1,6 +1,6 @@
-//! Set-of-Marks overlay data. Pure data (no drawing needed here -- nothing on
-//! this crate ever successfully captures a frame to draw marks onto), ported
-//! for real so the type shape matches `ghost_core::capture::Mark`.
+//! Set-of-Marks overlay data. Pure data (marked captures are not implemented,
+//! so nothing is drawn here), ported for real so the type shape matches
+//! `ghost_core::capture::Mark`.
 
 #[derive(Debug, Clone, Copy)]
 pub struct Mark {

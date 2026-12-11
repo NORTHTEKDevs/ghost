@@ -388,18 +388,98 @@ fn capture_probe() -> Result<usize, String> {
     crate::engine::capture::capture_screen().map(|b| b.len()).map_err(|e| e.to_string())
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+pub fn run_checks() -> Vec<Check> {
+    use crate::engine::{capture::display::screen_capture_trusted, uia::ax::is_trusted};
+
+    let mut out = Vec::new();
+
+    out.push(Check::new(
+        "platform",
+        Status::Warn,
+        "macOS engine is partial: AXUIElement discovery, act and verify, and display capture. \
+         Keyboard and mouse input and the clipboard are implemented but not yet verified on a \
+         real desktop; window capture and OCR are not implemented (see docs/macos-report.md)",
+    ));
+
+    // macOS attaches both grants to the app that launched this process (the
+    // terminal or MCP host), not to the ghost binary.
+    out.push(if is_trusted() {
+        Check::new("accessibility", Status::Pass, "the launching app is trusted for Accessibility")
+    } else {
+        Check::new(
+            "accessibility",
+            Status::Fail,
+            "not trusted: element discovery and actions fail with kAXErrorAPIDisabled. Grant \
+             Accessibility to the app that launched ghost (System Settings > Privacy & Security \
+             > Accessibility), then restart it",
+        )
+    });
+
+    // Without Screen Recording macOS returns wallpaper, not an error, so the
+    // capture itself cannot be probed: ask for the grant instead.
+    out.push(if screen_capture_trusted() {
+        Check::new("screen recording", Status::Pass, "granted: screenshots show real windows")
+    } else {
+        Check::new(
+            "screen recording",
+            Status::Warn,
+            "not granted: macOS would return wallpaper only, so screenshots and screen-delta \
+             verification fail with a capture error. Grant it in System Settings > Privacy & \
+             Security > Screen & System Audio Recording",
+        )
+    });
+
+    out.push(macos_emergency_stop_check());
+
+    out
+}
+
+/// macOS has no global stop hotkey: grabbing Ctrl+Alt+G system-wide needs a
+/// CGEventTap, which Ghost does not install. Say so, so nobody counts on a
+/// physical stop that is not armed. Pure, so it is tested on every host.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn macos_emergency_stop_check() -> Check {
+    Check::new(
+        "emergency stop",
+        Status::Warn,
+        "no physical stop hotkey on macOS: Ctrl+Alt+G is not armed. Stop an agent with ghost_stop \
+         over MCP (it also ends the shells Ghost started)",
+    )
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn run_checks() -> Vec<Check> {
     vec![Check::new(
         "platform",
         Status::Fail,
-        "Ghost's engine supports Windows and Linux; macOS is not implemented",
+        "Ghost's engine supports Windows, Linux and macOS",
     )]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The macOS doctor says there is no physical stop hotkey and names the
+    /// stop that does work; a missing hotkey is a warning, not a failure.
+    #[test]
+    fn the_macos_stop_check_says_there_is_no_hotkey() {
+        let c = macos_emergency_stop_check();
+        assert_eq!(c.name, "emergency stop");
+        assert_eq!(c.status, Status::Warn);
+        assert!(c.detail.contains("no physical stop hotkey"), "{}", c.detail);
+        assert!(c.detail.contains("ghost_stop"), "{}", c.detail);
+    }
+
+    /// And it is one of the checks the macOS doctor runs.
+    #[test]
+    fn the_macos_doctor_runs_the_stop_check() {
+        let src = include_str!("doctor.rs");
+        let start = src.find("#[cfg(target_os = \"macos\")]\npub fn run_checks()").expect("macOS run_checks");
+        let body = &src[start..start + src[start..].find("\n}\n").expect("end")];
+        assert!(body.contains("out.push(macos_emergency_stop_check());"), "{body}");
+    }
 
     #[test]
     fn no_open_windows_warns_rather_than_fails() {

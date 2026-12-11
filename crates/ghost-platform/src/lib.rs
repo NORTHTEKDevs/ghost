@@ -7,8 +7,9 @@
 //!   X11 + AT-SPI2 paths are verified by a live CI suite against a real GTK
 //!   application; the Wayland portal paths are implemented but not yet
 //!   verified, and are not claimed.
-//! - **macOS** — scaffolded; native backend built on Accessibility + CGEvent +
-//!   ScreenCaptureKit (to be implemented and verified on a Mac).
+//! - **macOS** - partial (`ghost-macos`): Accessibility (`AXUIElement`)
+//!   discovery, act and verify, and CoreGraphics display capture, verified live
+//!   on a Mac; see `docs/macos-report.md`. No physical stop hotkey.
 //!
 //! This crate defines the shared vocabulary (types), the [`Feature`]/[`Capabilities`]
 //! model that says what Ghost can do on each OS *today*, and the [`Backend`] trait
@@ -17,8 +18,8 @@
 //!
 //! Honesty: a backend reports `is_functional() == true` only after its native
 //! code has been exercised on that OS, and `supported` lists only the features
-//! something actually verified. macOS reports false. See
-//! `docs/cross-platform.md` for the implementation map.
+//! something actually verified. See `docs/cross-platform.md` for the
+//! implementation map.
 
 use serde::{Deserialize, Serialize};
 
@@ -147,11 +148,25 @@ pub fn capabilities_for(platform: Platform) -> Capabilities {
             supported: all_features(),
             status: "full and verified (ghost-core/ghost-session over Win32 UIA + window messages)",
         },
+        // First slice, verified live on one real Mac (macOS 26.6.2, Apple Silicon)
+        // by crates/ghost-macos/tests/live_ax.rs against an AppKit test app:
+        // AXUIElement discovery, AXPress / AXValue acts with a re-read verify,
+        // acting on a window that is not frontmost without moving the
+        // foreground or the pointer, and CoreGraphics display capture. Not
+        // claimed: key input (CGEvent), edit shortcuts, vision grounding, and
+        // anything about apps other than that one test app.
         Platform::MacOS => Capabilities {
             platform,
-            functional: false,
-            supported: vec![],
-            status: "scaffold — native backend (Accessibility/AXUIElement + CGEvent + ScreenCaptureKit) not yet implemented/verified",
+            functional: true,
+            supported: vec![
+                Feature::ElementDiscovery,
+                Feature::Act,
+                Feature::PerActionVerify,
+                Feature::BackgroundDispatch,
+                Feature::StructuredSnapshot,
+                Feature::Screenshot,
+            ],
+            status: "partial: AXUIElement discovery/act/verify + display capture verified live on one AppKit app; CGEvent key/mouse input and clipboard implemented but not yet verified live (not claimed); window capture, OCR not implemented; no physical stop hotkey (Ctrl+Alt+G is not armed on macOS, use ghost_stop)",
         },
         // Verified on real Linux, not asserted: the live AT-SPI suite
         // (crates/ghost-linux/tests/live_atspi.rs) runs in CI against a real GTK
@@ -213,11 +228,31 @@ mod tests {
     }
 
     #[test]
-    fn macos_is_still_a_scaffold() {
-        // No Mac has been in the loop, so nothing may be claimed for it.
+    fn macos_claims_only_what_the_live_suite_verifies() {
+        // crates/ghost-macos/tests/live_ax.rs proves discovery, act, per-action
+        // verify, background dispatch and display capture on one AppKit app.
+        // Key input, edit shortcuts and vision grounding are NOT implemented
+        // there, so claiming them would be the unearned "it works" this model
+        // exists to prevent.
         let caps = capabilities_for(Platform::MacOS);
-        assert!(!caps.functional);
-        assert!(caps.supported.is_empty());
+        assert!(caps.functional);
+        assert!(caps.supports(Feature::ElementDiscovery));
+        assert!(caps.supports(Feature::Act));
+        assert!(caps.supports(Feature::PerActionVerify));
+        assert!(caps.supports(Feature::BackgroundDispatch));
+        assert!(caps.supports(Feature::Screenshot));
+        assert!(!caps.supports(Feature::KeyInput));
+        assert!(!caps.supports(Feature::EditShortcuts));
+        assert!(!caps.supports(Feature::VisionGrounding));
+    }
+
+    /// macOS has no global Ctrl+Alt+G (that needs a CGEventTap), and the
+    /// status says so: a user must not believe a physical stop is armed.
+    #[test]
+    fn macos_status_says_there_is_no_physical_stop_hotkey() {
+        let status = capabilities_for(Platform::MacOS).status;
+        assert!(status.contains("no physical stop hotkey"), "{status}");
+        assert!(status.contains("ghost_stop"), "{status}");
     }
 
     #[test]

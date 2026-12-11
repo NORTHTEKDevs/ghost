@@ -22,7 +22,8 @@
 | Page | What it covers |
 | --- | --- |
 | [Publishing to the MCP registry](publishing-mcp.md) | How the registry entry and listings are kept current |
-| [Building on macOS](macos-build.md) | The macOS scaffold and its implementation map |
+| [Building on macOS](macos-build.md) | macOS status, permissions, and the implementation map |
+| [macOS build report](macos-report.md) | The first build on a Mac: what failed, what was fixed, what is unverified |
 | [SignPath application](signpath-application.md) | Prepared answers for the free code-signing program |
 
 ## Engineering record (internal)

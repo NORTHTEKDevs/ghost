@@ -3,7 +3,7 @@ name = "ghost-macos"
 version.workspace = true
 edition = "2021"
 license = "MIT"
-description = "Ghost's macOS engine surface: the same module tree as ghost-core/ghost-linux (uia, input, capture, system, process, ocr, error) so ghost-session compiles on macOS. Pure Rust, no native Accessibility/CGEvent/ScreenCaptureKit backend yet -- every capability that would need one returns an honest Unsupported error instead of a native implementation. See docs/macos-build.md."
+description = "Ghost's macOS automation engine (partial): AXUIElement accessibility and CoreGraphics display capture; everything else is an explicit Unsupported error"
 keywords = ["automation", "macos", "accessibility"]
 categories = ["os::macos-apis"]
 repository = "https://github.com/NORTHTEKDevs/ghost"
@@ -13,9 +13,9 @@ repository = "https://github.com/NORTHTEKDevs/ghost"
 # hosts, the same trick ghost-core uses with `#![cfg(windows)]`. That means
 # `cargo check --workspace` on any host stays green regardless of this crate's
 # contents, while `cargo check --target aarch64-apple-darwin -p ghost-macos`
-# actually type-checks the real module tree. Every dependency below is pure
-# Rust with no C build-script step, which is what makes that second check
-# possible to run from a machine with no macOS SDK: no `cc` is ever invoked.
+# actually type-checks the real module tree. The macOS-only dependencies
+# (core-foundation, core-graphics, image) are target-gated, so Windows and
+# Linux builds never fetch or compile them.
 [dependencies]
 thiserror = { workspace = true }
 serde = { workspace = true }
@@ -23,3 +23,14 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# AXUIElement (ApplicationServices); display capture and CGEvent input
+# (CoreGraphics). `highsierra` only declares CGEventCreateScrollWheelEvent2
+# (macOS 10.13+); it adds no dependency.
+core-foundation = "0.10"
+core-graphics = { version = "0.25", features = ["highsierra"] }
+# Already in the tree through core-graphics: the raw CGImageRef for
+# CGImageGetBitmapInfo, which core-graphics does not wrap.
+foreign-types = "0.5"
+image = { workspace = true }

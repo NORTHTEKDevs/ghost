@@ -135,8 +135,36 @@ fn search_path(path: &std::ffi::OsStr, names: &[&str]) -> Option<PathBuf> {
     })
 }
 
+/// macOS installs browsers as app bundles, not on PATH: the executable sits in
+/// `<bundle>/Contents/MacOS/`, under `/Applications` or `~/Applications`. Keyed by
+/// the same short names as `KNOWN_BROWSERS`.
+#[cfg(target_os = "macos")]
+fn macos_bundle_exes(name: &str) -> &'static [&'static str] {
+    match name {
+        "chrome" => &[
+            "Google Chrome.app/Contents/MacOS/Google Chrome",
+            "Chromium.app/Contents/MacOS/Chromium",
+        ],
+        "edge" => &["Microsoft Edge.app/Contents/MacOS/Microsoft Edge"],
+        "brave" => &["Brave Browser.app/Contents/MacOS/Brave Browser"],
+        _ => &[],
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn locate_macos_bundle(name: &str) -> Option<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join("Applications"));
+    }
+    macos_bundle_exes(name)
+        .iter()
+        .find_map(|rel| roots.iter().map(|r| r.join(rel)).find(|c| c.is_file()))
+}
+
 /// Where a known browser is installed, if it is.
-fn locate(spec: &KnownBrowser) -> Option<PathBuf> {
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn locate(name: &str, spec: &KnownBrowser) -> Option<PathBuf> {
     #[cfg(windows)]
     {
         install_roots()
@@ -146,7 +174,15 @@ fn locate(spec: &KnownBrowser) -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        std::env::var_os("PATH").and_then(|p| search_path(&p, spec))
+        let on_path = std::env::var_os("PATH").and_then(|p| search_path(&p, spec));
+        #[cfg(target_os = "macos")]
+        {
+            on_path.or_else(|| locate_macos_bundle(name))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            on_path
+        }
     }
 }
 
@@ -172,7 +208,7 @@ pub fn find_named_browser(name: &str) -> Result<PathBuf> {
                     .join(", ")
             ))
         })?;
-    locate(spec).ok_or_else(|| {
+    locate(&want, spec).ok_or_else(|| {
         BrowserError::Launch(format!("'{name}' is not installed on this machine"))
     })
 }
@@ -181,7 +217,7 @@ pub fn find_named_browser(name: &str) -> Result<PathBuf> {
 pub fn installed_browsers() -> Vec<(String, PathBuf)> {
     KNOWN_BROWSERS
         .iter()
-        .filter_map(|(name, spec)| locate(spec).map(|p| (name.to_string(), p)))
+        .filter_map(|(name, spec)| locate(name, spec).map(|p| (name.to_string(), p)))
         .collect()
 }
 

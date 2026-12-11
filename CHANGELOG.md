@@ -7,8 +7,48 @@ change behaviour.
 
 ## [Unreleased]
 
+### Added
+
+- **macOS: a first native slice.** `ghost-macos` finds elements through the
+  Accessibility API (`AXUIElement`), acts with `AXPress` and `AXValue` writes,
+  and captures the display through CoreGraphics, so `ghost-session`'s
+  act-then-verify runs on macOS. Per-window capture, OCR and AX events are
+  still an explicit `Unsupported`. Verified live against an AppKit test app by
+  `crates/ghost-macos/tests/live_ax.rs` (`#[ignore]`d: it needs the
+  Accessibility permission). `ghost doctor` checks the Accessibility and Screen
+  Recording grants. The build report is `docs/macos-report.md`. Original work
+  by Mark Kasdorf.
+- **macOS: keyboard and mouse input through CGEvent, and the clipboard.**
+  Typing, key presses, held modifiers, click, double click, drag and scroll are
+  posted at the HID tap and refuse to run without the Accessibility grant. The
+  clipboard uses `/usr/bin/pbcopy` and `/usr/bin/pbpaste`. Event construction
+  is unit-tested; delivery on a real desktop is not yet verified, so
+  `ghost-platform` does not claim these features (see section 12 of
+  `docs/macos-report.md`).
+- **CI runs on macOS.** A `macos-latest` job builds the workspace, runs clippy
+  with `-D warnings` and the non-live tests.
+
 ### Fixed
 
+- **macOS name and role lookups stay in one window.** With no window named they
+  search the focused window only and return not found, instead of falling back
+  to every window of every app and pressing another app's button whose name
+  merely contained the text. A UIA tier with a window searches that window.
+- **macOS capture fails closed.** Without the Screen Recording grant it returns
+  `CaptureFailed` naming the permission instead of an image of the wallpaper,
+  and pixel formats other than 8-bit 32 bpp are rejected with a clear error.
+- **Emergency stop ends a shell's process group with `killpg` on Linux and
+  macOS** instead of spawning `/bin/kill`. Windows is unchanged.
+- **macOS says it has no physical stop hotkey.** `ghost-platform` and
+  `ghost doctor` now say Ctrl+Alt+G is not armed there and to use `ghost_stop`.
+- **The workspace builds on macOS.** `ghost-session` did not compile there:
+  `ghost-macos` was missing 16 functions the shared layer calls.
+- **`ghost_shell` on macOS.** It started `powershell`, and its emergency-stop
+  group tracker read `/proc`, so every shell was refused. It now runs bash and
+  reads the process table with `proc_pidinfo`.
+- **`ghost_browser_launch` finds Chrome, Chromium, Edge and Brave on macOS.**
+  Discovery only looked on `PATH`; the browsers are app bundles under
+  `/Applications` and `~/Applications`.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

@@ -64,11 +64,13 @@ fn keyboard_surface_matches_session_rs_call_sites() {
     let vk = keyboard::name_to_vk("enter").expect("enter must resolve to a VIRTUAL_KEY");
     let _: u16 = vk.0; // session.rs: `BackgroundClicker::send_key(target, vk.0)`
 
-    let _: Result<(), CoreError> = keyboard::type_text("hello");
-    let _: Result<(), CoreError> = input::keyboard::clear_focused_field();
-    let _: Result<(), CoreError> = keyboard::press_key(vk);
-    let _: Result<(), CoreError> = keyboard::key_down(vk);
-    let _: Result<(), CoreError> = keyboard::key_up(vk);
+    // Signatures only, not calls: these send real keystrokes on a Mac that
+    // has granted Accessibility, and `cargo test` must not type into it.
+    let _: fn(&str) -> Result<(), CoreError> = keyboard::type_text;
+    let _: fn() -> Result<(), CoreError> = input::keyboard::clear_focused_field;
+    let _: fn(keyboard::VIRTUAL_KEY) -> Result<(), CoreError> = keyboard::press_key;
+    let _: fn(keyboard::VIRTUAL_KEY) -> Result<(), CoreError> = keyboard::key_down;
+    let _: fn(keyboard::VIRTUAL_KEY) -> Result<(), CoreError> = keyboard::key_up;
 }
 
 // ---------------------------------------------------------------------------
@@ -77,12 +79,13 @@ fn keyboard_surface_matches_session_rs_call_sites() {
 
 #[test]
 fn mouse_surface_matches_session_rs_call_sites() {
-    let _: Result<(), CoreError> = mouse::click(0, 0);
-    let _: Result<(), CoreError> = mouse::hover(0, 0);
-    let _: Result<(), CoreError> = mouse::right_click(0, 0);
-    let _: Result<(), CoreError> = mouse::double_click(0, 0);
-    let _: Result<(), CoreError> = mouse::drag(0, 0, 1, 1);
-    let _: Result<(), CoreError> = mouse::scroll(0, 0, "up", 1);
+    // Signatures only: these move and click the real pointer.
+    let _: fn(i32, i32) -> Result<(), CoreError> = mouse::click;
+    let _: fn(i32, i32) -> Result<(), CoreError> = mouse::hover;
+    let _: fn(i32, i32) -> Result<(), CoreError> = mouse::right_click;
+    let _: fn(i32, i32) -> Result<(), CoreError> = mouse::double_click;
+    let _: fn(i32, i32, i32, i32) -> Result<(), CoreError> = mouse::drag;
+    let _: fn(i32, i32, &str, i32) -> Result<(), CoreError> = mouse::scroll;
 }
 
 // ---------------------------------------------------------------------------
@@ -148,8 +151,10 @@ fn system_surface_matches_session_rs_call_sites() {
     let _: Option<(i32, i32)> = system::cursor_pos();
     let _: Option<(i32, i32, i32, i32)> = system::foreground_window_rect();
     let _: Option<(i32, i32, i32, i32)> = system::window_rect(0);
-    let _: Result<String, CoreError> = system::get_clipboard();
-    let _: Result<(), CoreError> = system::set_clipboard("x");
+    // Signatures only: these read and overwrite the real pasteboard.
+    let _: fn() -> Result<String, CoreError> = system::get_clipboard;
+    let _: fn(&str) -> Result<(), CoreError> = system::set_clipboard;
+    let _: fn(&str) -> Result<(), CoreError> = system::restore_clipboard;
 }
 
 // ---------------------------------------------------------------------------
@@ -198,7 +203,7 @@ fn uia_surface_matches_session_rs_call_sites() {
     // element.rs (ghost-session) calls these directly on `UiaElement`:
     // patterns::invoke(&self.inner), patterns::set_value(&self.inner, value),
     // patterns::get_selection(&self.inner), plus the _ex variants.
-    let el = uia::UiaElement;
+    let el = uia::UiaElement::default();
     let _: Result<(), CoreError> = patterns::invoke(&el);
     let _: Result<(), CoreError> = patterns::invoke_ex(&el, false);
     let _: Result<String, CoreError> = patterns::get_selection(&el);
