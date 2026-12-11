@@ -47,6 +47,40 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace -- -D warnings
 
+  # The macOS engine (ghost-macos) compiles to nothing on the other runners,
+  # so only a Mac proves it builds, lints clean and passes its unit tests.
+  # Live tests stay #[ignore]: they need Accessibility / Screen Recording
+  # grants a hosted runner does not have.
+  macos:
+    name: macOS (build, clippy, unit tests)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Build
+        run: cargo build --workspace --all-targets
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test (unit and non-live; live tests are #[ignore])
+        run: cargo test --workspace
+
   release-build:
     name: Release build
     runs-on: windows-latest
