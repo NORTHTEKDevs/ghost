@@ -1041,12 +1041,22 @@ mod platform {
         }
     }
 
+    /// SIGKILL every process in group `pgid`, with `killpg(2)` directly: the
+    /// same call on Linux and macOS, with no `/bin/kill` (whose handling of
+    /// `-- -<pgid>` differs between GNU and BSD) and no process spawned while
+    /// stopping. Group ids 0 and 1 are refused: 0 is this process's own
+    /// group, 1 is init's.
     fn kill_group(pgid: u32) {
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", "--", &format!("-{pgid}")])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        if let Some(pgid) = signallable_group(pgid) {
+            // SAFETY: plain integer arguments; a group that is already gone
+            // makes the call fail with ESRCH, which is fine.
+            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        }
+    }
+
+    /// `pgid` as a `pid_t`, if it names a group a stop may signal.
+    pub(super) fn signallable_group(pgid: u32) -> Option<libc::pid_t> {
+        libc::pid_t::try_from(pgid).ok().filter(|&g| g > 1)
     }
 
     /// The groups of `groups` still to be signalled, judged against one read
@@ -2723,11 +2733,11 @@ mod stop_reach_tests {
         assert_eq!(left, 0, "the expired snapshot was not dropped");
     }
 
-    /// The Linux tests that end every group this process started run one at
+    /// The Unix tests that end every group this process started run one at
     /// a time, or one would end the other's groups mid-test.
     /// `session_tests` hold it too: their shells are confined groups as well.
-    #[cfg(target_os = "linux")]
-    pub(super) static LINUX_GROUPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[cfg(unix)]
+    pub(super) static GROUPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// A process group of its own running `sleep`, confined as a shell is.
     #[cfg(target_os = "linux")]
@@ -2744,7 +2754,7 @@ mod stop_reach_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_stop_over_thousands_of_dead_groups_is_fast() {
-        let _serial = LINUX_GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Ids above any pid_max: no process has them, as for exited shells.
         for i in 0..5_000u32 {
             platform::remember_for_test(4_200_000 + i, 1);
@@ -2780,30 +2790,120 @@ mod stop_reach_tests {
         (child, group, line.trim().parse().expect("sleep pid"))
     }
 
-    /// Whether `pid` is gone (or a zombie) within 3 s.
+    /// A `sh` started through the real shell spawn path (its own process
+    /// group, confined so a stop reaches it) with a background `sleep`;
+    /// returns the sleep's pid too.
+    #[cfg(unix)]
+    async fn confined_sh_with_a_child() -> (Child, Option<Group>, u32) {
+        use tokio::io::AsyncBufReadExt;
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 45 & echo $!; wait"]).stdout(Stdio::piped()).kill_on_drop(true);
+        in_own_group(&mut cmd);
+        let (mut child, group) = spawn_confined(&mut cmd, Duration::ZERO).expect("sh");
+        let mut line = String::new();
+        let mut out = tokio::io::BufReader::new(child.stdout.take().unwrap());
+        out.read_line(&mut line).await.unwrap();
+        (child, group, line.trim().parse().expect("sleep pid"))
+    }
+
+    /// Whether `pid` is still running (not gone, not a zombie).
     #[cfg(target_os = "linux")]
+    fn alive(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|s| s.rsplit_once(')').map(|r| r.1.split_whitespace().next() != Some("Z")))
+            .unwrap_or(false)
+    }
+
+    /// Whether `pid` is still running (not gone, not a zombie), from
+    /// `proc_pidinfo`; macOS has no /proc.
+    #[cfg(target_os = "macos")]
+    fn alive(pid: u32) -> bool {
+        const SZOMB: u32 = 5; // <sys/proc.h>
+        // SAFETY: proc_bsdinfo is plain old data; all-zero is a valid value.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: `info` is a valid, writable proc_bsdinfo of exactly `size` bytes.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as libc::c_int,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut info as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        got == size && info.pbi_status != SZOMB
+    }
+
+    /// Whether `pid` is gone (or a zombie) within 3 s.
+    #[cfg(unix)]
     fn ends(pid: u32) -> bool {
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            let alive = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .and_then(|s| s.rsplit_once(')').map(|r| r.1.split_whitespace().next() != Some("Z")))
-                .unwrap_or(false);
-            if !alive {
+            if !alive(pid) {
                 return true;
             }
             if Instant::now() >= deadline {
                 // Ours: started by this test.
-                let _ = std::process::Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+                // SAFETY: plain integer arguments.
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
                 return false;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     fn rt() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    /// Linux and macOS: `op=kill` (and a timeout, the same `end_shell`) ends
+    /// what the shell's command started, through the real spawn path. This is
+    /// the macOS proof the review asked for: a BSD system, where the group
+    /// kill used to go through `/bin/kill -- -<pgid>`.
+    #[cfg(unix)]
+    #[test]
+    fn op_kill_ends_what_a_shell_command_started() {
+        let _serial = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (sleeper, was_alive, ended) = rt().block_on(async {
+            let (mut child, group, sleeper) = confined_sh_with_a_child().await;
+            let was_alive = alive(sleeper);
+            end_shell(&mut child, group);
+            let _ = child.wait().await;
+            (sleeper, was_alive, ends(sleeper))
+        });
+        assert!(was_alive, "setup: sleep {sleeper} was not running");
+        assert!(ended, "sleep {sleeper} outlived op=kill on its shell");
+    }
+
+    /// Linux and macOS: an emergency stop seen on a shell call's path ends
+    /// every confined shell and what its command started.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_ends_what_a_shell_command_started() {
+        let _serial = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (sleeper, was_alive, ended) = rt().block_on(async {
+            let (mut child, _group, sleeper) = confined_sh_with_a_child().await;
+            let was_alive = alive(sleeper);
+            end_own_on_stop();
+            let _ = child.wait().await;
+            (sleeper, was_alive, ends(sleeper))
+        });
+        assert!(was_alive, "setup: sleep {sleeper} was not running");
+        assert!(ended, "sleep {sleeper} outlived the stop");
+    }
+
+    /// Group ids a stop must never signal: 0 is the caller's own group (the
+    /// Ghost server itself), 1 is init's; ids past `pid_t` are not groups.
+    #[cfg(unix)]
+    #[test]
+    fn the_group_kill_refuses_its_own_and_inits_group() {
+        assert_eq!(platform::signallable_group(0), None);
+        assert_eq!(platform::signallable_group(1), None);
+        assert_eq!(platform::signallable_group(u32::MAX), None);
+        assert_eq!(platform::signallable_group(4242), Some(4242));
     }
 
     /// Linux: a timeout or `op=kill` ends what the shell's command started,
@@ -2873,7 +2973,7 @@ mod stop_reach_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn groups_that_ended_are_forgotten() {
-        let _serial = LINUX_GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         platform::end_on_stop();
         for i in 0..5_000u32 {
             platform::remember_for_test(4_200_000 + i, 1);
@@ -2891,7 +2991,7 @@ mod stop_reach_tests {
     #[test]
     fn a_stop_kills_the_shells_process_group_on_linux() {
         use std::os::unix::process::CommandExt;
-        let _serial = LINUX_GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut bash = std::process::Command::new("bash")
             .args(["-c", "sleep 37 & wait"])
             .process_group(0)
@@ -2954,12 +3054,13 @@ mod session_tests {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap()
     }
 
-    /// Linux: the tests that end every group this process started would end
-    /// these tests' shells too, so a test that runs a shell holds their lock.
+    /// Linux and macOS: the tests that end every group this process started
+    /// would end these tests' shells too, so a test that runs a shell holds
+    /// their lock.
     fn hold_groups() -> Option<std::sync::MutexGuard<'static, ()>> {
-        #[cfg(target_os = "linux")]
-        return Some(super::stop_reach_tests::LINUX_GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner()));
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(unix)]
+        return Some(super::stop_reach_tests::GROUPS_LOCK.lock().unwrap_or_else(|e| e.into_inner()));
+        #[cfg(not(unix))]
         None
     }
 
