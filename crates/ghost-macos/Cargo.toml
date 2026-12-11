@@ -28,4 +28,7 @@ serde_json = { workspace = true }
 # AXUIElement (ApplicationServices) and display capture (CoreGraphics).
 core-foundation = "0.10"
 core-graphics = "0.25"
+# Already in the tree through core-graphics: the raw CGImageRef for
+# CGImageGetBitmapInfo, which core-graphics does not wrap.
+foreign-types = "0.5"
 image = { workspace = true }

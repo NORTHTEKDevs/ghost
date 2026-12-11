@@ -1336,6 +1336,7 @@ version = "0.24.8"
 dependencies = [
  "core-foundation",
  "core-graphics",
+ "foreign-types 0.5.0",
  "image",
  "serde",
  "serde_json",

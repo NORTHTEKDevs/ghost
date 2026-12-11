@@ -424,9 +424,9 @@ pub fn run_checks() -> Vec<Check> {
         Check::new(
             "screen recording",
             Status::Warn,
-            "not granted: macOS returns wallpaper only, so screenshots and screen-delta \
-             verification are blind. Grant it in System Settings > Privacy & Security > \
-             Screen & System Audio Recording",
+            "not granted: macOS would return wallpaper only, so screenshots and screen-delta \
+             verification fail with a capture error. Grant it in System Settings > Privacy & \
+             Security > Screen & System Audio Recording",
         )
     });
 

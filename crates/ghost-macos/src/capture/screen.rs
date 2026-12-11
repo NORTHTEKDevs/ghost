@@ -22,8 +22,8 @@ pub fn capture_screen() -> Result<Vec<u8>, CoreError> {
 }
 
 /// Capture `rect` (screen points, `None` = main display), downscale so the long
-/// edge is at most `max_dim` if given, and encode. Needs the Screen Recording
-/// permission to show more than the wallpaper (see `display.rs`).
+/// edge is at most `max_dim` if given, and encode. Without the Screen Recording
+/// permission this fails with `CaptureFailed` (see `display.rs`).
 pub fn capture_screen_region(
     rect: Option<(i32, i32, i32, i32)>,
     max_dim: Option<u32>,

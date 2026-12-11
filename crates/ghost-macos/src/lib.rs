@@ -27,7 +27,9 @@
 //! **Permissions** (macOS attaches them to the app that launched the process,
 //! not to the `ghost` binary): Accessibility for everything under `uia`;
 //! Screen Recording for `capture` (without it macOS silently returns wallpaper
-//! only). Ghost never tries to bypass either; `ghost doctor` reports both.
+//! only, so every capture checks the grant first and fails with
+//! `CaptureFailed`). Ghost never tries to bypass either; `ghost doctor`
+//! reports both.
 //!
 //! The practical upshot for `GhostSession::new()`: setup needs no permission,
 //! so the session constructs and CDP browser automation (`ghost-browser`) and
