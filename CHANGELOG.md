@@ -114,7 +114,8 @@ change behaviour.
   20 seen by the page); in the background, or without focus, a web text area is
   reported `verified: null` with the reason. `Tab::type_text` with
   `clear=true` also cleared nothing in a contenteditable and returned
-  `newOLD`; it now selects its contents first, on every platform. Proven by
+  `newOLD`; it now selects its contents first, on every platform, and only
+  the contents of the selected element, not the whole editor around it. Proven by
   `foreground_type_reaches_the_page_in_every_kind_of_field` and
   `background_type_into_a_web_text_area_is_not_reported_verified` in
   `crates/ghost-session/tests/live_web_fields.rs` and

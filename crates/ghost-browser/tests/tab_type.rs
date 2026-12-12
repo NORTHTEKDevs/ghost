@@ -28,10 +28,20 @@ fn browser() -> Option<PathBuf> {
 const PAGE: &str = "data:text/html,<title>fields</title><body>\
 <input id=i value=OLD><textarea id=t>OLD</textarea><div id=c contenteditable=true>OLD</div></body>";
 
-#[tokio::test]
-async fn type_text_with_clear_replaces_what_a_field_holds() {
-    let Some(exe) = browser() else { return };
-    let profile = std::env::temp_dir().join(format!("ghost-tab-type-{}", std::process::id()));
+/// One `type_text(selector, text, clear = true)`: the script run before it and
+/// the expression read after it.
+struct Step {
+    before: &'static str,
+    selector: &'static str,
+    text: &'static str,
+    read: &'static str,
+}
+
+/// What each step read back, or `None` with no browser. `tag` keeps the
+/// profiles of tests that run at the same time apart.
+async fn read_after_typing(tag: &str, page: &str, steps: &[Step]) -> Option<Vec<String>> {
+    let exe = browser()?;
+    let profile = std::env::temp_dir().join(format!("ghost-tab-type-{tag}-{}", std::process::id()));
     let opts = LaunchOptions {
         mode: LaunchMode::Headless,
         user_data_dir: profile.clone(),
@@ -41,13 +51,13 @@ async fn type_text_with_clear_replaces_what_a_field_holds() {
     let browser = Browser::launch(&opts).await.expect("launch headless browser");
 
     let outcome = async {
-        let tab = browser.new_tab(PAGE).await?;
+        let tab = browser.new_tab(page).await?;
         tab.wait_for_load(10_000).await?;
         let mut held = Vec::new();
-        for (sel, read) in [("#i", "i.value"), ("#t", "t.value"), ("#c", "c.textContent")] {
-            tab.type_text(sel, "new", true).await?;
-            let js = format!("(() => {{ const i = document.getElementById('i'), t = document.getElementById('t'), c = document.getElementById('c'); return {read}; }})()");
-            held.push(tab.eval(&js).await?);
+        for s in steps {
+            tab.eval(s.before).await?;
+            tab.type_text(s.selector, s.text, true).await?;
+            held.push(tab.eval(s.read).await?.as_str().unwrap_or("?").to_string());
         }
         Ok::<_, BrowserError>(held)
     }
@@ -61,8 +71,41 @@ async fn type_text_with_clear_replaces_what_a_field_holds() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+    Some(outcome.expect("type into each field"))
+}
 
-    let held = outcome.expect("type into each field");
-    let strings: Vec<_> = held.iter().map(|v| v.as_str().unwrap_or("?").to_string()).collect();
-    assert_eq!(strings, ["new", "new", "new"], "input, textarea and contenteditable each hold only the new text");
+fn every_field(text: &'static str) -> [Step; 3] {
+    [
+        ("#i", "document.getElementById('i').value"),
+        ("#t", "document.getElementById('t').value"),
+        ("#c", "document.getElementById('c').textContent"),
+    ]
+    .map(|(selector, read)| Step { before: "0", selector, text, read })
+}
+
+#[tokio::test]
+async fn type_text_with_clear_replaces_what_a_field_holds() {
+    let Some(held) = read_after_typing("replace", PAGE, &every_field("new")).await else { return };
+    assert_eq!(held, ["new", "new", "new"], "input, textarea and contenteditable each hold only the new text");
+}
+
+/// With nothing to type, `clear` still leaves every kind of field empty.
+#[tokio::test]
+async fn type_text_with_clear_and_no_text_empties_a_field() {
+    let Some(held) = read_after_typing("empty", PAGE, &every_field("")).await else { return };
+    assert_eq!(held, ["", "", ""], "input, textarea and contenteditable");
+}
+
+/// A selector can name one block inside a rich editor. Only that block may be
+/// replaced: the editor's other blocks are the user's document.
+#[tokio::test]
+async fn type_text_with_clear_leaves_the_rest_of_an_editor_alone() {
+    const EDITOR: &str = "data:text/html,<body><div id=h contenteditable=true><p id=a>KEEP</p><p id=b>OLD</p></div></body>";
+    const READ: &str = "[...document.querySelectorAll('#h p')].map(p => p.textContent).join('|')";
+    let step = |before| Step { before, selector: "#b", text: "new", read: READ };
+    let editor_focused = [step("document.getElementById('h').focus()")];
+    let Some(held) = read_after_typing("block", EDITOR, &editor_focused).await else { return };
+    assert_eq!(held, ["KEEP|new"], "the editor had the focus");
+    let Some(held) = read_after_typing("block-unfocused", EDITOR, &[step("0")]).await else { return };
+    assert_eq!(held, ["KEEP|new"], "nothing had the focus");
 }
