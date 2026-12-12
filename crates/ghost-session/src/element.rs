@@ -54,6 +54,36 @@ impl GhostElement {
         }
     }
 
+    /// True for a text area inside a web page, which may be a contenteditable
+    /// element: writing its value through accessibility updates the page's DOM
+    /// but sends no `input` event, so the page's own script never hears of it.
+    /// Only macOS reports it today; the other engines return false.
+    pub fn is_web_text_area(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner.is_web_text_area()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// True when the OS foreground window belongs to the app that owns this
+    /// element, so a key event posted now reaches that app. macOS only; the
+    /// other engines return false (nothing there asks).
+    pub fn owns_foreground(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let front = crate::engine::system::window_pid(crate::engine::system::foreground_window());
+            front != 0 && self.inner.ax().and_then(|ax| ax.pid()) == Some(front)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     /// True if the element is scrolled/collapsed out of view (stale rect).
     pub fn is_offscreen(&self) -> bool {
         self.inner.is_offscreen()

@@ -13,8 +13,9 @@
 
 mod web_fields;
 
+use serde_json::Value;
 use std::time::{Duration, Instant};
-use web_fields::{sleep, Web, FIELDS};
+use web_fields::{n_iter, sleep, Web, FIELDS};
 
 #[test]
 #[ignore = "live: needs Chrome, the Accessibility permission and a desktop session"]
@@ -40,4 +41,75 @@ fn finds_the_fields_of_a_chrome_page_without_a_manual_accessibility_switch() {
     }
     println!("LIVE chrome fields discovered: {found}/{}", runs * FIELDS.len());
     assert_eq!(found, runs * FIELDS.len());
+}
+
+const SAMPLES: [&str; 2] = ["Dummy-Text-123!", "pässwörd 日本語 😀 👨\u{200d}👩\u{200d}👧"];
+
+/// `GhostSession::act(type)` into every kind of web field: what the page's own
+/// script received against what ghost reported. The invariant is that
+/// `verified:true` is never claimed for text the page did not receive.
+#[test]
+#[ignore = "live: needs Chrome, the Accessibility and Screen Recording permissions and a desktop session"]
+fn foreground_type_reaches_the_page_in_every_kind_of_field() {
+    let (n, w) = (n_iter(), Web::launch());
+    let session = ghost_session::GhostSession::new().unwrap();
+    // The first lookup turns the page's accessibility tree on.
+    assert!(w.find("TextInput").is_some(), "the page's fields must be discoverable");
+    sleep(300);
+    for (id, name) in FIELDS {
+        for text in SAMPLES {
+            let (mut dom_ok, mut page_ok, mut verified, mut false_verified) = (0, 0, 0, 0);
+            for _ in 0..n {
+                w.reset();
+                sleep(40);
+                w.raise();
+                w.guard("session act");
+                let r = w.rt.block_on(session.act(ghost_session::By::Name(name.into()), "type", Some(text))).expect("act type");
+                sleep(300);
+                let dom = w.snap(id)["dom"].as_str() == Some(text);
+                let page = w.page_saw(id, text);
+                let claimed = r["verified"] == Value::Bool(true);
+                dom_ok += dom as usize;
+                page_ok += page as usize;
+                verified += claimed as usize;
+                false_verified += (claimed && !page) as usize;
+            }
+            println!("LIVE act {id} {text:?}: DOM {dom_ok}/{n}, page's script saw it {page_ok}/{n}, verified:true {verified}/{n}, verified:true but page did not see it {false_verified}/{n}");
+            assert_eq!(false_verified, 0, "{id}: verified:true for text the page never received");
+            assert_eq!((dom_ok, page_ok), (n, n), "{id}");
+        }
+    }
+}
+
+/// The background path sets the value through accessibility and sends no key
+/// events, so a contenteditable element never tells its page. It must not say
+/// verified:true.
+#[test]
+#[ignore = "live: needs Chrome and the Accessibility permission and a desktop session"]
+fn background_type_into_a_web_text_area_is_not_reported_verified() {
+    let (n, w) = (n_iter(), Web::launch());
+    let session = ghost_session::GhostSession::new().unwrap();
+    assert!(w.find("TextInput").is_some(), "the page's fields must be discoverable");
+    sleep(300);
+    for (id, name) in [("ta", "TextAreaField"), ("ce", "EditableDiv")] {
+        let (mut dom_ok, mut page_ok, mut verified_true) = (0, 0, 0);
+        for _ in 0..n {
+            w.reset();
+            sleep(40);
+            let text = SAMPLES[0];
+            let hwnd = Some(w.hwnd);
+            let r = w
+                .rt
+                .block_on(session.act_background("Ghost Fields", ghost_session::By::Name(name.into()), "type", Some(text), None, hwnd, Some("edit")))
+                .expect("act_background type");
+            sleep(300);
+            dom_ok += (w.snap(id)["dom"].as_str() == Some(text)) as usize;
+            page_ok += w.page_saw(id, text) as usize;
+            verified_true += (r["verified"] == Value::Bool(true)) as usize;
+        }
+        println!("LIVE background {id}: DOM {dom_ok}/{n}, page's script saw it {page_ok}/{n}, verified:true {verified_true}/{n}");
+        assert_eq!(dom_ok, n, "{id}");
+        // Both are AXTextArea to Chrome, so neither may claim a verified page.
+        assert_eq!(verified_true, 0, "{id}: verified:true although the page may not have been told");
+    }
 }

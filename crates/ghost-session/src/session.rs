@@ -441,6 +441,10 @@ fn typed_verdict(outcome: Option<Typed>) -> (Option<bool>, Option<&'static str>)
     }
 }
 
+/// Why a type into a web text area is not reported verified: see
+/// `GhostElement::is_web_text_area`.
+const WEB_TEXT_AREA_NOTE: &str = "the text is in the page's DOM, but this web text area may be a contenteditable element, which gets no input event from an accessibility write, so the page's own script may not have seen it - UNVERIFIED for the page; foreground typing sends real key events";
+
 /// The foreground type's read-back: the `verified` verdict, its note, and
 /// whether the field read exactly as before (the one case worth retyping).
 struct TypedBack {
@@ -2630,6 +2634,10 @@ impl GhostSession {
         let mut attempts = 0u32;
         // Set when `type` is verified by reading the field back (see reads_back_type).
         let mut typed_back: Option<TypedBack> = None;
+        // Whether the text went in as key events: a web text area is typed that
+        // way when its app is confirmed in front, and otherwise set through accessibility.
+        let web_text_area = action == "type" && el.is_web_text_area();
+        let mut typed_by_keys = false;
         loop {
             attempts += 1;
 
@@ -2652,7 +2660,18 @@ impl GhostSession {
                 "click" => el.click()?,
                 "type" => {
                     let t = text.ok_or_else(|| GhostError::Vision("ghost_act: action=type requires text param".into()))?;
-                    el.type_text(t)?;
+                    if web_text_area && focus_confirmed && el.owns_foreground() {
+                        // Real key events reach the page's own script, which an
+                        // accessibility write into a contenteditable never does. Empty
+                        // the field first (the write does not need the page to hear it),
+                        // then type into the focused field.
+                        let _ = el.set_focus();
+                        el.type_text("")?;
+                        crate::engine::input::keyboard::type_text(t).map_err(GhostError::Core)?;
+                        typed_by_keys = true;
+                    } else {
+                        el.type_text(t)?;
+                    }
                 }
                 // HIGH-2: no clean UIA pattern - dispatch coordinate equivalents.
                 "double_click" | "right_click" | "hover" => {
@@ -2752,7 +2771,11 @@ impl GhostSession {
                 obj.insert("secure".into(), serde_json::json!(true));
             }
             match typed_back {
-                Some(b) => {
+                Some(mut b) => {
+                    if b.verified == Some(true) && web_text_area && !typed_by_keys {
+                        b.verified = None;
+                        b.note = Some(WEB_TEXT_AREA_NOTE.into());
+                    }
                     obj.insert("verified".into(), serde_json::json!(b.verified));
                     obj.insert("verified_by".into(), serde_json::json!("read_back"));
                     if let Some(n) = b.note {
@@ -2946,6 +2969,7 @@ impl GhostSession {
         }
         let rect = el.bounding_rect();
         let secure = el.is_secure();
+        let web_text_area = el.is_web_text_area();
 
         // A nonzero native window handle means the control is a real Win32 window
         // we can drive with posted messages (BM_CLICK / WM_SETTEXT / WM_LBUTTON*) - 
@@ -2969,8 +2993,8 @@ impl GhostSession {
         };
 
         let mut typed_via: &str = "";
-        // The note of a type into a secure field, which replaces the generic one.
-        let mut secure_note: Option<String> = None;
+        // The note of a type into a secure field or a web text area, which replaces the generic one.
+        let mut type_note: Option<String> = None;
         // Which background route delivered a click (see BackgroundClickMethod).
         let mut click_method: Option<&'static str> = None;
         let mut verified_by: Option<crate::click_verify::Signal> = None;
@@ -3061,13 +3085,18 @@ impl GhostSession {
                         reason: "has no settable AXValue, and macOS has no background keystroke route; use the foreground policy".into(),
                     });
                 }
-                let (ok, verdict_note) = if secure {
+                let (mut ok, verdict_note) = if secure {
                     let (verified, n) = secure_typed_verdict(&first_before, &value_now, t);
-                    secure_note = Some(n);
+                    type_note = Some(n);
                     (verified, None)
                 } else {
                     typed_verdict(outcome)
                 };
+                if ok == Some(true) && web_text_area {
+                    // The DOM holds the text, but the page may not have been told.
+                    ok = None;
+                    type_note = Some(WEB_TEXT_AREA_NOTE.into());
+                }
                 if note.is_none() {
                     note = verdict_note;
                 }
@@ -3255,7 +3284,7 @@ impl GhostSession {
         if let (Some(obj), true) = (out.as_object_mut(), secure) {
             obj.insert("secure".into(), serde_json::json!(true));
         }
-        if let (Some(obj), Some(n)) = (out.as_object_mut(), secure_note) {
+        if let (Some(obj), Some(n)) = (out.as_object_mut(), type_note) {
             obj.insert("note".into(), serde_json::Value::String(n));
         }
         Ok(out)

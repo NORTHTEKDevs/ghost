@@ -105,6 +105,22 @@ change behaviour.
   `crates/ghost-session/tests/live_type_verify.rs`: 0 of 20 typed (an error
   20 of 20) became 20 of 20 typed and verified. Background clicks are not
   changed.
+- **`ghost_act type` into a web contenteditable reaches the page.** Chrome
+  gives a contenteditable and a `<textarea>` the same accessibility role, and
+  an `AXValue` write into the first puts the text in the DOM but sends no
+  `input` event, so the page's own script never saw it (0 of 20) while ghost
+  said `verified:true` (20 of 20). On macOS, with the browser confirmed in
+  front, a web text area is now emptied and typed with real key events (20 of
+  20 seen by the page); in the background, or without focus, a web text area is
+  reported `verified: null` with the reason. `Tab::type_text` with
+  `clear=true` also cleared nothing in a contenteditable and returned
+  `newOLD`; it now selects its contents first, on every platform. Proven by
+  `foreground_type_reaches_the_page_in_every_kind_of_field` and
+  `background_type_into_a_web_text_area_is_not_reported_verified` in
+  `crates/ghost-session/tests/live_web_fields.rs` and
+  `type_text_with_clear_replaces_what_a_field_holds` in
+  `crates/ghost-browser/tests/tab_type.rs`. A selector inside an iframe is
+  still not reachable by `type_text` (it waits the full 10 s, then fails).
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

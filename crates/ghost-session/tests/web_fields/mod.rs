@@ -10,6 +10,7 @@
 
 use ghost_browser::{Browser, LaunchMode, LaunchOptions, Tab};
 use ghost_macos::system::{foreground_window, window_pid};
+use ghost_macos::uia::ax::Ax;
 use ghost_macos::uia::element::UiaElement;
 use ghost_macos::uia::{list_windows, UiaTree};
 use serde_json::Value;
@@ -101,6 +102,26 @@ impl Web {
     /// Ghost's own lookup of the field named `name`, by the `edit` role.
     pub fn find(&self, name: &str) -> Option<UiaElement> {
         UiaTree::new().unwrap().find_all_in_hwnd(self.hwnd, Some(name), Some("edit"), 8).ok()?.into_iter().next()
+    }
+
+    /// Raise OUR browser only, by pid, and wait until it owns the focused window.
+    pub fn raise(&self) {
+        let app = Ax::app(self.pid as i32).expect("the browser's AX app element");
+        let _ = app.set_bool("AXFrontmost", true);
+        if let Some(win) = ghost_macos::uia::ax::resolve_window(self.hwnd) {
+            let _ = win.perform("AXRaise");
+            let _ = win.set_bool("AXMain", true);
+        }
+        let t0 = Instant::now();
+        while window_pid(foreground_window()) != self.pid && t0.elapsed() < Duration::from_secs(5) {
+            sleep(100);
+        }
+    }
+
+    /// Whether the page's own script received `text` through an `input` event on field `id`.
+    pub fn page_saw(&self, id: &str, text: &str) -> bool {
+        let s = self.snap(id);
+        s["n"].as_u64().unwrap_or(0) > 0 && s["last"].as_str() == Some(text)
     }
 
     /// Panic unless our browser is alive and owns the focused window.
