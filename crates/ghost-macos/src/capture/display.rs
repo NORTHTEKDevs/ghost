@@ -3,8 +3,11 @@
 //! Needs the Screen Recording permission for the app that launched Ghost.
 //! Without it macOS returns no error: the image just lacks every other app's
 //! windows (wallpaper and menu bar only). The return code cannot tell the two
-//! apart, so every capture checks [`screen_capture_trusted`] first and fails
-//! with `CaptureFailed` rather than hand back wallpaper as a screenshot.
+//! apart, so every capture checks [`screen_capture_trusted`]
+//! (`CGPreflightScreenCaptureAccess`) first and fails with `CaptureFailed`
+//! rather than hand back wallpaper as a screenshot. The first capture in a
+//! process also asks with `CGRequestScreenCaptureAccess` when the preflight
+//! is false (see [`crate::permissions::prompt_for_screen_recording`]).
 //! `CGDisplayCreateImage` is deprecated in favour of ScreenCaptureKit; it is
 //! used because it is synchronous and needs no Objective-C runtime.
 
@@ -32,12 +35,7 @@ fn require_screen_recording(trusted: bool) -> Result<(), CoreError> {
     if trusted {
         return Ok(());
     }
-    Err(CoreError::CaptureFailed(
-        "macOS Screen Recording permission is not granted, so a capture would show only the wallpaper. \
-         Grant it to the app that launched this process (your terminal, or the MCP host) in System Settings > \
-         Privacy & Security > Screen & System Audio Recording, then restart it"
-            .into(),
-    ))
+    Err(CoreError::CaptureFailed(crate::permissions::screen_recording_denied()))
 }
 
 // CGBitmapInfo fields (CGImage.h).
@@ -114,6 +112,7 @@ fn to_rgba(bytes: &[u8], w: usize, h: usize, stride: usize, c: Channels) -> Resu
 /// Main display as packed RGBA: the buffer, its width and height in pixels, and
 /// the pixels-per-point scale (2.0 on Retina).
 pub fn grab_rgba() -> Result<(Vec<u8>, usize, usize, f64), CoreError> {
+    crate::permissions::prompt_for_screen_recording();
     require_screen_recording(screen_capture_trusted())?;
     let d = CGDisplay::main();
     let img = d
@@ -155,7 +154,11 @@ mod tests {
     #[test]
     fn without_screen_recording_a_capture_fails_closed() {
         let e = require_screen_recording(false).expect_err("wallpaper must not pass as a screenshot");
-        assert!(matches!(&e, CoreError::CaptureFailed(m) if m.contains("Screen Recording")), "{e}");
+        let CoreError::CaptureFailed(m) = &e else { panic!("{e}") };
+        assert!(m.contains("Screen Recording"), "{m}");
+        assert!(m.contains("System Settings → Privacy & Security → Screen & System Audio Recording"), "{m}");
+        assert!(m.contains("restart"), "{m}");
+        assert!(m.contains("Ghost binary"), "{m}");
         assert!(require_screen_recording(true).is_ok());
     }
 

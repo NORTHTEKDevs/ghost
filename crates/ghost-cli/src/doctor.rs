@@ -390,7 +390,17 @@ fn capture_probe() -> Result<usize, String> {
 
 #[cfg(target_os = "macos")]
 pub fn run_checks() -> Vec<Check> {
+    use crate::engine::permissions;
     use crate::engine::{capture::display::screen_capture_trusted, uia::ax::is_trusted};
+
+    // macOS lists an app under Privacy & Security only after that app asks.
+    // Doctor is the first-time check, so ask once here when a person can
+    // click the dialog. Tests, CI, SSH and headless sessions do not ask; the
+    // lines below still name the pane. Wayland stays silent for a different
+    // reason (see the input-backend check): its portal dialog is not how the
+    // app is registered, and it can block for minutes.
+    permissions::prompt_for_accessibility();
+    permissions::prompt_for_screen_recording();
 
     let mut out = Vec::new();
 
@@ -410,24 +420,17 @@ pub fn run_checks() -> Vec<Check> {
         Check::new(
             "accessibility",
             Status::Fail,
-            "not trusted: element discovery and actions fail with kAXErrorAPIDisabled. Grant \
-             Accessibility to the app that launched ghost (System Settings > Privacy & Security \
-             > Accessibility), then restart it",
+            permissions::accessibility_denied("element discovery and actions fail with kAXErrorAPIDisabled"),
         )
     });
 
     // Without Screen Recording macOS returns wallpaper, not an error, so the
-    // capture itself cannot be probed: ask for the grant instead.
+    // capture itself cannot be probed: the preflight is the check. The prompt
+    // above is what adds this app to the Screen & System Audio Recording list.
     out.push(if screen_capture_trusted() {
         Check::new("screen recording", Status::Pass, "granted: screenshots show real windows")
     } else {
-        Check::new(
-            "screen recording",
-            Status::Warn,
-            "not granted: macOS would return wallpaper only, so screenshots and screen-delta \
-             verification fail with a capture error. Grant it in System Settings > Privacy & \
-             Security > Screen & System Audio Recording",
-        )
+        Check::new("screen recording", Status::Warn, permissions::screen_recording_denied())
     });
 
     out.push(macos_emergency_stop_check());
@@ -547,3 +550,10 @@ mod tests {
         assert!(render(&checks).contains("1 check(s) FAILED"));
     }
 }
+
+// The prompt-once gate and the permission text live next to the macOS engine,
+// which compiles to an empty crate on Windows and Linux. Compiling that file
+// here runs the same tests on every host.
+#[cfg(test)]
+#[path = "../../ghost-macos/src/permission_policy.rs"]
+mod macos_permission_policy;

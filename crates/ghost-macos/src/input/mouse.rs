@@ -207,7 +207,11 @@ mod tests {
             return; // would really click: covered by the live tests instead
         }
         let before = crate::system::cursor_pos();
-        assert!(matches!(click(1, 1), Err(CoreError::Desktop(m)) if m.contains("Accessibility")));
+        assert!(matches!(
+            click(1, 1),
+            Err(CoreError::Desktop(m))
+                if m.contains("Accessibility") && m.contains("System Settings → Privacy & Security → Accessibility")
+        ));
         assert!(scroll(1, 1, "down", 1).is_err());
         assert_eq!(crate::system::cursor_pos(), before);
     }

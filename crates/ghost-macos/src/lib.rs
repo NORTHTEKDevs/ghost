@@ -32,11 +32,14 @@
 //! for the map.
 //!
 //! **Permissions** (macOS attaches them to the app that launched the process,
-//! not to the `ghost` binary): Accessibility for everything under `uia`;
-//! Screen Recording for `capture` (without it macOS silently returns wallpaper
-//! only, so every capture checks the grant first and fails with
-//! `CaptureFailed`). Ghost never tries to bypass either; `ghost doctor`
-//! reports both.
+//! not to the `ghost` binary): Accessibility for everything under `uia` and
+//! for CGEvent input; Screen Recording for `capture`. The first use of a
+//! missing grant, and `ghost doctor`, ask once per process
+//! (`AXIsProcessTrustedWithOptions` with `kAXTrustedCheckOptionPrompt`, and
+//! `CGRequestScreenCaptureAccess` after `CGPreflightScreenCaptureAccess`).
+//! Tests, CI, SSH and headless sessions do not ask. Without Screen Recording
+//! macOS would return wallpaper only, so every capture checks the grant and
+//! fails with `CaptureFailed`. Ghost never tries to bypass either.
 //!
 //! The practical upshot for `GhostSession::new()`: setup needs no permission,
 //! so the session constructs and CDP browser automation (`ghost-browser`) and
@@ -47,6 +50,8 @@ pub mod capture;
 pub mod error;
 pub mod input;
 pub mod ocr;
+mod permission_policy;
+pub mod permissions;
 pub mod process;
 pub mod system;
 pub mod uia;

@@ -246,8 +246,8 @@ that launched the process), not to the `ghost` binary.
 
 | Permission | Needed for | If missing |
 | --- | --- | --- |
-| Accessibility (System Settings > Privacy & Security > Accessibility) | everything under `uia`: discovery, `AXPress`, `AXValue`, window ops, `foreground_window` | The OS returns `kAXErrorAPIDisabled` (-25211). Ghost surfaces it with the instruction above. `GhostSession::new()`, `ghost_shell` and the CDP tools still work, because setup makes no AX call. |
-| Screen & System Audio Recording | `capture_screen*`, screen-delta verification, `ghost_screenshot` | **No error.** macOS returns an image with other apps' windows removed. Ghost cannot detect that from the return code, so `ghost doctor` and the live test check `CGPreflightScreenCaptureAccess()` explicitly. |
+| Accessibility (System Settings → Privacy & Security → Accessibility) | everything under `uia`: discovery, `AXPress`, `AXValue`, window ops, `foreground_window` | Ghost asks once with `AXIsProcessTrustedWithOptions` (`kAXTrustedCheckOptionPrompt`). If still untrusted, the error names Accessibility, that settings path, and the host app to enable. Tests, CI, SSH and headless sessions do not ask. `GhostSession::new()`, `ghost_shell` and the CDP tools still work, because setup makes no AX call. |
+| Screen & System Audio Recording | `capture_screen*`, screen-delta verification, `ghost_screenshot` | Ghost checks `CGPreflightScreenCaptureAccess` and, when it is false, calls `CGRequestScreenCaptureAccess` once per process (same suppression). If the grant is still missing, capture returns `CaptureFailed` instead of wallpaper. `ghost doctor` asks for both grants up front. |
 | Nothing | `cursor_pos`, `CGWindowList` pid discovery, `ghost_shell`, CDP | |
 
 Ghost does not try to get around either. Whether the grants survive a rebuilt
