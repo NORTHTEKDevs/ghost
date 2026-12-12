@@ -73,6 +73,17 @@ change behaviour.
   nothing said its value is bullets. `UiaElement::is_secure()` reads the
   subrole, and `ghost_act` results carry `"secure": true`. Proven by
   `reports_a_secure_text_field_as_secure` in `crates/ghost-macos/tests/live_fields.rs`.
+- **macOS `ghost_act type` no longer says `verified:true` on a field that
+  ignored the write.** The foreground path judged a type by a screen change, and
+  a caret blink is a screen change. On macOS it now re-reads the field's
+  `AXValue` and judges it like the background path (`judge_typed`), reporting
+  `verified_by: "read_back"`; a field with no readable value keeps the screen
+  check and says so in `note`. A secure field's value is hidden, so it reports
+  `verified: null` and how many characters are present instead of a false
+  "input mask" failure. Windows and Linux are unchanged. Proven by
+  `crates/ghost-session/tests/live_type_verify.rs`: a field that swallows the
+  write went from `verified:true` 20/20 with nothing typed to `verified:false`
+  20/20.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

@@ -106,6 +106,12 @@ impl GhostElement {
         read_value(&self.inner)
     }
 
+    /// True when the element reports a value at all, even an empty one. A field
+    /// that does not is unreadable, which a read-back must not mistake for empty.
+    pub fn value_readable(&self) -> bool {
+        self.inner.value_text().is_some()
+    }
+
     /// Get the element's current text SELECTION via TextPattern (empty if none /
     /// unsupported). Reads a selection without clobbering the clipboard.
     pub fn get_selection(&self) -> String {
