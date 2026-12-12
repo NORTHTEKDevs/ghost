@@ -110,8 +110,31 @@ pub fn type_text(text: &str) -> Result<(), CoreError> {
     cg::post_all(&events)
 }
 
-/// Select all, then delete (Cmd+A, Delete), as the other engines' Ctrl+A, Delete.
+/// Clear the focused text field.
+///
+/// `Cmd+A` is an Edit > Select All menu key equivalent. An app with no such
+/// menu (the bundled InvoiceApp, some Electron apps, custom-drawn views)
+/// ignores it, and the Delete that follows only backspaces one character.
+///
+/// The Accessibility tree is tried first, because it does not depend on that
+/// menu:
+/// - a settable `AXValue` on a non-secure text role (native fields and web
+///   inputs exposed as `AXTextField` / `AXTextArea`) is replaced with `""`;
+/// - a secure field is never written through `AXValue` (that attribute is the
+///   password, and it is often unsettable or a lie);
+/// - a non-text role such as `AXWebArea` is never written (that can blank the
+///   page);
+/// - when the value is not settable but the selection is, the whole range is
+///   selected and `AXSelectedText` is set to `""`.
+///
+/// Anything AX cannot confirm falls through to [`clear_plan`]: Cmd+A for
+/// editors that handle that key themselves, then the text-system bindings
+/// (Cmd+Up/Left, Shift+Cmd+Down/Right) which NSTextField, NSTextView,
+/// NSSecureTextField and web inputs honor without a menu, then Delete.
 pub fn clear_focused_field() -> Result<(), CoreError> {
+    if clear_focused_via_ax() {
+        return Ok(());
+    }
     post_keys(&clear_plan(held()))
 }
 
@@ -186,21 +209,178 @@ const KEY_A: u16 = 0x00;
 const KEY_RETURN: u16 = 0x24;
 const KEY_TAB: u16 = 0x30;
 const KEY_DELETE: u16 = 0x33; // the Backspace-position key
+/// Left Command. Named for the clear-plan tests; the plan itself presses the
+/// key from [`MODIFIERS`].
+#[cfg(test)]
+const KEY_COMMAND: u16 = 0x37;
+const KEY_LEFT: u16 = 0x7B;
+const KEY_RIGHT: u16 = 0x7C;
+const KEY_DOWN: u16 = 0x7D;
+const KEY_UP: u16 = 0x7E;
 
 fn press_plan(vk: VIRTUAL_KEY, flags: CGEventFlags) -> Vec<KeyStep> {
     vec![(vk.0, true, flags), (vk.0, false, flags)]
 }
 
+/// How to clear the focused element once its AX facts are known. Pure: the
+/// keystroke plan and the AX calls live with the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FocusedClear {
+    /// The field is already empty. Do not type.
+    AlreadyEmpty,
+    /// Replace `AXValue` with "". Never chosen for a secure field.
+    SetValue,
+    /// Select `[0, chars)` and replace `AXSelectedText` with "".
+    /// `chars` is a UTF-16 length, which is what AX ranges count.
+    SelectAll { chars: i64 },
+    /// AX cannot clear this element. Post [`clear_plan`].
+    Keystrokes,
+}
+
+/// Facts read off `AXFocusedUIElement`. `value` is omitted for secure fields
+/// so a password is never copied into the plan.
+struct FocusedText<'a> {
+    role: &'a str,
+    subrole: Option<&'a str>,
+    value_settable: bool,
+    selected_text_settable: bool,
+    value: Option<&'a str>,
+    char_count: Option<i64>,
+}
+
+fn is_secure_text(role: &str, subrole: Option<&str>) -> bool {
+    role == "AXSecureTextField" || subrole == Some("AXSecureTextField")
+}
+
+fn is_text_entry(role: &str, subrole: Option<&str>) -> bool {
+    is_secure_text(role, subrole)
+        || matches!(role, "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox")
+}
+
+/// UTF-16 units in `value`. AX text ranges count those, not Unicode scalars,
+/// so a single emoji is a range of length 2.
+fn ax_range_len(value: &str) -> i64 {
+    i64::try_from(value.encode_utf16().count()).unwrap_or(i64::MAX)
+}
+
+fn focused_clear_plan(f: &FocusedText<'_>) -> FocusedClear {
+    if !is_text_entry(f.role, f.subrole) {
+        // A web area's AXValue is the page, not the focused field.
+        return FocusedClear::Keystrokes;
+    }
+    let secure = is_secure_text(f.role, f.subrole);
+    // An empty AXValue on a secure field means "not readable", not "empty".
+    if !secure && f.value == Some("") {
+        return FocusedClear::AlreadyEmpty;
+    }
+    // A reported length of 0 is empty, unless a readable value contradicts it.
+    if f.char_count == Some(0) && f.value.unwrap_or("").is_empty() {
+        return FocusedClear::AlreadyEmpty;
+    }
+    if !secure && f.value_settable {
+        return FocusedClear::SetValue;
+    }
+    if f.selected_text_settable {
+        let from_value = if secure { None } else { f.value.map(ax_range_len) };
+        if let Some(n) = f.char_count.or(from_value).filter(|n| *n > 0) {
+            return FocusedClear::SelectAll { chars: n };
+        }
+    }
+    FocusedClear::Keystrokes
+}
+
+/// True when a write we already issued is visibly empty.
+///
+/// A secure field is confirmed only by `AXNumberOfCharacters == 0`: its
+/// `AXValue` is often `""` while it still holds text. A non-secure field
+/// whose value cannot be read back is not treated as cleared, so the
+/// keystroke fallback still runs.
+fn clear_confirmed(secure: bool, char_count: Option<i64>, value: Option<&str>) -> bool {
+    if let Some(0) = char_count {
+        return value.unwrap_or("").is_empty();
+    }
+    if char_count.is_some() || secure {
+        return false;
+    }
+    matches!(value, Some(""))
+}
+
+fn clear_focused_via_ax() -> bool {
+    let Ok(Some(el)) = crate::uia::ax::focused_ui_element() else {
+        return false;
+    };
+    let role = el.string_attr("AXRole").unwrap_or_default();
+    let subrole = el.string_attr("AXSubrole");
+    let secure = is_secure_text(&role, subrole.as_deref());
+    let value = if secure { None } else { el.string_attr("AXValue") };
+    let char_count = el.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok());
+    let facts = FocusedText {
+        role: role.as_str(),
+        subrole: subrole.as_deref(),
+        value_settable: el.is_settable("AXValue"),
+        selected_text_settable: el.is_settable("AXSelectedText"),
+        value: value.as_deref(),
+        char_count,
+    };
+    match focused_clear_plan(&facts) {
+        FocusedClear::AlreadyEmpty => true,
+        FocusedClear::SetValue => {
+            el.set_string("AXValue", "").is_ok()
+                && clear_confirmed(false, read_char_count(&el), el.string_attr("AXValue").as_deref())
+        }
+        FocusedClear::SelectAll { chars } => {
+            if el.set_cf_range("AXSelectedTextRange", 0, chars).is_err() {
+                return false;
+            }
+            if el.set_string("AXSelectedText", "").is_err() {
+                return false;
+            }
+            clear_confirmed(secure, read_char_count(&el), el.string_attr("AXValue").as_deref())
+        }
+        FocusedClear::Keystrokes => false,
+    }
+}
+
+fn read_char_count(el: &crate::uia::ax::Ax) -> Option<i64> {
+    el.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok())
+}
+
+/// Press `keys` as one chord of `held | extra`, then release only the
+/// modifiers this chord pressed. A modifier the caller already holds stays
+/// held: releasing it would unstick a key `key_down` still owns.
+fn tap_chord(out: &mut Vec<KeyStep>, held: CGEventFlags, extra: CGEventFlags, keys: &[u16]) {
+    let flags = held | extra;
+    let mut pressed = Vec::new();
+    for (flag, code) in MODIFIERS {
+        if extra.contains(flag) && !held.contains(flag) {
+            out.push((code, true, flags));
+            pressed.push(code);
+        }
+    }
+    for &key in keys {
+        out.push((key, true, flags));
+        out.push((key, false, flags));
+    }
+    for code in pressed.into_iter().rev() {
+        out.push((code, false, held));
+    }
+}
+
+/// Cmd+A, then a menu-independent select-all, then Delete.
+///
+/// Cmd+A covers editors that handle that key themselves (Chromium, Monaco)
+/// and apps whose Edit menu has Select All. The following Cmd+Up, Cmd+Left,
+/// Shift+Cmd+Down, Shift+Cmd+Right is `DefaultKeyBinding.dict` (start of the
+/// document and the line, then select to the end of both), which is what
+/// actually selects in an NSTextField when the app has no Edit menu.
 fn clear_plan(held: CGEventFlags) -> Vec<KeyStep> {
-    let cmd = held | CGEventFlags::CGEventFlagCommand;
-    vec![
-        (0x37, true, cmd),
-        (KEY_A, true, cmd),
-        (KEY_A, false, cmd),
-        (0x37, false, held),
-        (KEY_DELETE, true, held),
-        (KEY_DELETE, false, held),
-    ]
+    let mut steps = Vec::new();
+    let cmd = CGEventFlags::CGEventFlagCommand;
+    let select = CGEventFlags::CGEventFlagCommand | CGEventFlags::CGEventFlagShift;
+    tap_chord(&mut steps, held, cmd, &[KEY_A, KEY_UP, KEY_LEFT]);
+    tap_chord(&mut steps, held, select, &[KEY_DOWN, KEY_RIGHT]);
+    tap_chord(&mut steps, held, CGEventFlags::empty(), &[KEY_DELETE]);
+    steps
 }
 
 /// What `type_text` sends for each part of `text`.
@@ -312,27 +492,147 @@ mod tests {
     }
 
     #[test]
-    fn clearing_a_field_is_cmd_a_then_delete_and_lets_go_of_cmd() {
+    fn clearing_a_field_selects_without_an_edit_menu_then_deletes() {
         let none = CGEventFlags::empty();
         let cmd = CGEventFlags::CGEventFlagCommand;
+        let shift = CGEventFlags::CGEventFlagShift;
+        let shift_cmd = cmd | shift;
+        const KEY_SHIFT: u16 = 0x38;
+        // Cmd+A is necessary but not sufficient: it is a menu key equivalent,
+        // so InvoiceApp (no main menu) ignores it and Delete removes one
+        // character. Cmd+Up/Left then Shift+Cmd+Down/Right is the text-system
+        // select-all, which does not go through the menu.
         let plan = clear_plan(none);
         assert_eq!(
             plan,
             vec![
-                (0x37, true, cmd),
+                (KEY_COMMAND, true, cmd),
                 (KEY_A, true, cmd),
                 (KEY_A, false, cmd),
-                (0x37, false, none),
+                (KEY_UP, true, cmd),
+                (KEY_UP, false, cmd),
+                (KEY_LEFT, true, cmd),
+                (KEY_LEFT, false, cmd),
+                (KEY_COMMAND, false, none),
+                (KEY_COMMAND, true, shift_cmd),
+                (KEY_SHIFT, true, shift_cmd),
+                (KEY_DOWN, true, shift_cmd),
+                (KEY_DOWN, false, shift_cmd),
+                (KEY_RIGHT, true, shift_cmd),
+                (KEY_RIGHT, false, shift_cmd),
+                (KEY_SHIFT, false, none),
+                (KEY_COMMAND, false, none),
                 (KEY_DELETE, true, none),
-                (KEY_DELETE, false, none)
+                (KEY_DELETE, false, none),
             ]
         );
-        // Every key it presses it also releases.
+        let delete_at = plan.iter().position(|(c, _, _)| *c == KEY_DELETE).unwrap();
+        assert!(plan[..delete_at].iter().any(|(c, _, f)| *c == KEY_A && f.contains(cmd)));
+        assert!(plan[..delete_at].iter().any(|(c, _, f)| *c == KEY_UP && f.contains(cmd) && !f.contains(shift)));
+        assert!(plan[..delete_at].iter().any(|(c, _, f)| *c == KEY_DOWN && f.contains(shift_cmd)));
+        // Every key it presses it also releases, and Delete is not a modified key.
         for (code, down, _) in &plan {
             if *down {
                 assert!(plan.iter().any(|(c, d, _)| c == code && !d), "{code:#x} left down");
             }
         }
+        assert!(!plan.last().unwrap().2.contains(cmd));
+    }
+
+    #[test]
+    fn clearing_does_not_release_a_modifier_the_caller_already_holds() {
+        let shift = CGEventFlags::CGEventFlagShift;
+        let plan = clear_plan(shift);
+        assert!(!plan.iter().any(|(c, _, _)| *c == 0x38), "Shift was already held");
+        assert!(plan.last().unwrap().2.contains(shift), "Delete keeps the caller's Shift");
+        let cmd = CGEventFlags::CGEventFlagCommand;
+        let plan = clear_plan(cmd);
+        assert!(
+            !plan.iter().any(|(c, down, _)| *c == KEY_COMMAND && !down),
+            "Command was already held, so the plan must not release it"
+        );
+        assert!(plan.iter().any(|(c, _, f)| *c == KEY_A && f.contains(cmd)));
+    }
+
+    fn facts<'a>(
+        role: &'a str,
+        subrole: Option<&'a str>,
+        value_settable: bool,
+        selected_text_settable: bool,
+        value: Option<&'a str>,
+        char_count: Option<i64>,
+    ) -> FocusedText<'a> {
+        FocusedText { role, subrole, value_settable, selected_text_settable, value, char_count }
+    }
+
+    #[test]
+    fn ax_clear_writes_native_and_web_text_fields_and_not_secure_or_pages() {
+        // Native NSTextField and a web <input>/<textarea> exposed as text.
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextField", None, true, true, Some("INV-1"), Some(5))),
+            FocusedClear::SetValue
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextArea", None, true, false, Some("hello"), None)),
+            FocusedClear::SetValue
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXSearchField", None, true, false, Some("q"), Some(1))),
+            FocusedClear::SetValue
+        );
+        // Already empty: no keystrokes, no write.
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextField", None, true, true, Some(""), Some(0))),
+            FocusedClear::AlreadyEmpty
+        );
+        // Secure: never AXValue (it is the password, and "" often means "hidden").
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextField", Some("AXSecureTextField"), true, true, None, Some(6))),
+            FocusedClear::SelectAll { chars: 6 }
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXSecureTextField", None, true, false, None, None)),
+            FocusedClear::Keystrokes,
+            "a secure field with no selection range falls through to the text-system keys"
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextField", Some("AXSecureTextField"), false, false, Some(""), Some(4))),
+            FocusedClear::Keystrokes,
+            "a secure field reporting AXValue \"\" still has text when the character count says so"
+        );
+        // Web area / button: do not write AXValue (that can blank the page).
+        assert_eq!(
+            focused_clear_plan(&facts("AXWebArea", None, true, false, Some("<html>"), None)),
+            FocusedClear::Keystrokes
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXButton", None, true, false, Some("Approve"), None)),
+            FocusedClear::Keystrokes
+        );
+        // Web field whose value is not settable but whose selection is.
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextArea", None, false, true, Some("draft"), None)),
+            FocusedClear::SelectAll { chars: ax_range_len("draft") }
+        );
+        assert_eq!(ax_range_len("é"), 1);
+        assert_eq!(ax_range_len("😀"), 2, "AX ranges count UTF-16 units");
+    }
+
+    #[test]
+    fn a_clear_is_confirmed_only_when_the_field_is_visibly_empty() {
+        assert!(clear_confirmed(false, Some(0), Some("")));
+        assert!(clear_confirmed(false, Some(0), None));
+        assert!(clear_confirmed(false, None, Some("")));
+        assert!(!clear_confirmed(false, None, None), "an unreadable value is not proof the field is empty");
+        assert!(!clear_confirmed(false, Some(3), Some("")));
+        assert!(!clear_confirmed(false, Some(0), Some("left")), "a leftover value contradicts a zero count");
+        assert!(!clear_confirmed(false, None, Some("left")));
+        // Secure fields report AXValue "" while they still hold the password.
+        assert!(!clear_confirmed(true, None, Some("")));
+        assert!(!clear_confirmed(true, None, None));
+        assert!(clear_confirmed(true, Some(0), Some("")));
+        assert!(clear_confirmed(true, Some(0), None));
+        assert!(!clear_confirmed(true, Some(6), None));
     }
 
     /// The events really carry the keycode, direction and flags of the plan.

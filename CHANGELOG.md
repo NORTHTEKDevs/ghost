@@ -30,6 +30,19 @@ change behaviour.
 
 ### Fixed
 
+- **macOS `clear_focused_field` no longer depends on Edit > Select All.** Cmd+A
+  is a menu key equivalent, so in an app with no such menu (the bundled
+  InvoiceApp, some Electron apps, custom-drawn views) it did nothing and
+  Delete removed one character. The focused field is cleared through AX when
+  that is safe: a settable `AXValue` on a non-secure text field, or a
+  selection range — and the key fallback selects with the text-system bindings
+  (Cmd+Up/Left, Shift+Cmd+Down/Right) as well as Cmd+A. Secure fields are
+  never written through `AXValue`. A web area is not either.
+- **Repeated identical element misses tell the caller to stop.** After two
+  consecutive `Element not found` results for the same selector in a session,
+  the error and `suggested_action` say to take a screenshot (`ghost_screenshot`)
+  or dump the UI tree (`ghost_see` or `ghost_snapshot`) and change the
+  selector, instead of retrying that lookup.
 - **macOS name and role lookups stay in one window.** With no window named they
   search the focused window only and return not found, instead of falling back
   to every window of every app and pressing another app's button whose name

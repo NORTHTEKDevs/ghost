@@ -483,6 +483,8 @@ pub struct GhostSession {
     pub(crate) anchor_titles: Mutex<Vec<String>>,
     /// pid -> DevTools port memo for CDP routing (see `cdp_route.rs`).
     pub(crate) cdp_ports: Mutex<crate::cdp_route::CdpPortCache>,
+    /// Consecutive identical `"Element not found"` lookups (see `lookup_guard`).
+    lookup_guard: Mutex<crate::lookup_guard::LookupGuard>,
 }
 
 impl GhostSession {
@@ -532,7 +534,15 @@ impl GhostSession {
             anchor: Mutex::new(None),
             anchor_titles: Mutex::new(Vec::new()),
             cdp_ports: Mutex::new(crate::cdp_route::CdpPortCache::default()),
+            lookup_guard: Mutex::new(crate::lookup_guard::LookupGuard::default()),
         })
+    }
+
+    /// Run `f` against this session's element-lookup streak. The lock is not
+    /// held across an await: record the outcome after the lookup has returned.
+    pub fn with_lookup_guard<R>(&self, f: impl FnOnce(&mut crate::lookup_guard::LookupGuard) -> R) -> R {
+        let mut guard = self.lookup_guard.lock().unwrap_or_else(|p| p.into_inner());
+        f(&mut guard)
     }
 
     /// Return a structural delta between the current screen snapshot and `since_seq`.

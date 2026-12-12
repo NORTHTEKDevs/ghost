@@ -200,6 +200,10 @@ fn classify_error(msg: &str) -> (i64, Option<&'static str>) {
     let m = msg.to_lowercase();
     if msg.starts_with(INVALID_PARAMS) {
         (-32602, None)
+    } else if m.contains("loop guard:") {
+        // Checked before the generic not-found hint, which still says to retry
+        // the lookup. After repeated identical misses that hint is the loop.
+        (-32001, Some("this selector has missed repeatedly - do not retry it. Take a screenshot (ghost_screenshot) or dump the UI tree (ghost_see or ghost_snapshot), then change the selector"))
     } else if m.contains("no open window matches") {
         (-32007, Some("no open window has that title - pick a title from ghost_window op=list (hidden-desktop windows are listed too), or start the app with ghost_window op=launch exe=<path>"))
     } else if m.contains("not found") || m.contains("elementnotfound") || m.contains("no element") {
@@ -239,9 +243,140 @@ fn wrap_envelope(r: Result<Value, String>) -> Value {
             if let Some(s) = suggestion {
                 env["suggested_action"] = Value::String(s.into());
             }
+            if e.to_lowercase().contains("loop guard:") {
+                env["lookup_loop"] = Value::Bool(true);
+            }
             env
         }
     }
+}
+
+/// Tools whose job is to resolve an element. A miss from any other tool still
+/// counts when the error is `"Element not found"` and the call named a selector,
+/// so a legacy alias cannot dodge the guard by being absent from this list.
+const ELEMENT_LOOKUPS: &[&str] = &[
+    "ghost_find",
+    "ghost_act",
+    "ghost_click",
+    "ghost_type",
+    "ghost_press",
+    "ghost_hover",
+    "ghost_right_click",
+    "ghost_double_click",
+    "ghost_click_background",
+    "ghost_click_by_description",
+    "ghost_type_by_description",
+    "ghost_locate_by_description",
+    "ghost_find_text_local",
+    "ghost_click_text_local",
+    "ghost_query",
+    "ghost_get_text",
+    "ghost_read_text",
+    "ghost_fill_form",
+    "ghost_assert",
+    "ghost_wait_for_element",
+    "ghost_wait_for_value",
+];
+
+fn is_element_not_found_msg(msg: &str) -> bool {
+    msg.to_lowercase().contains("element not found")
+}
+
+/// `text` is the thing being looked up for OCR tools. For `ghost_act` it is
+/// what would be typed after the element is found, so a different string must
+/// not look like a different lookup.
+fn text_is_selector(name: &str) -> bool {
+    matches!(name, "ghost_find_text_local" | "ghost_click_text_local")
+}
+
+fn arg_str(args: &Value, key: &str) -> String {
+    match args.get(key) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn first_arg(args: &Value, keys: &[&str]) -> String {
+    keys.iter().map(|k| arg_str(args, k)).find(|s| !s.is_empty()).unwrap_or_default()
+}
+
+/// Identity of an element lookup: the selector, not the tool. `ghost_find` and
+/// `ghost_act` for the same name are the same miss.
+fn lookup_identity(name: &str, args: &Value) -> String {
+    let text = if text_is_selector(name) { arg_str(args, "text") } else { String::new() };
+    format!(
+        "name={}\nrole={}\ntext={text}\ndescription={}\nwindow={}\nindex={}",
+        first_arg(args, &["name", "until_name"]),
+        first_arg(args, &["role", "until_role"]),
+        first_arg(args, &["description"]),
+        first_arg(args, &["window"]),
+        arg_str(args, "index"),
+    )
+}
+
+fn has_selector(name: &str, args: &Value) -> bool {
+    !first_arg(args, &["name", "until_name", "role", "until_role", "description", "window"]).is_empty()
+        || (text_is_selector(name) && !arg_str(args, "text").is_empty())
+        || !arg_str(args, "index").is_empty()
+}
+
+fn is_element_lookup(name: &str, args: &Value) -> bool {
+    if ELEMENT_LOOKUPS.contains(&name) {
+        return true;
+    }
+    name == "ghost_wait" && matches!(args["for"].as_str(), Some("element") | Some("value"))
+}
+
+fn selector_phrase(name: &str, args: &Value) -> String {
+    let mut parts = Vec::new();
+    for key in ["name", "until_name", "role", "until_role", "description", "window", "index"] {
+        let v = arg_str(args, key);
+        if !v.is_empty() {
+            parts.push(format!("{key}={v:?}"));
+        }
+    }
+    if text_is_selector(name) {
+        let v = arg_str(args, "text");
+        if !v.is_empty() {
+            parts.push(format!("text={v:?}"));
+        }
+    }
+    if parts.is_empty() {
+        "the same arguments".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// Score one tool result against the session's lookup streak.
+///
+/// Inspection tools (`ghost_see`, `ghost_screenshot`, `ghost_snapshot`) are not
+/// lookups, so they leave the streak alone: looking at the screen and then
+/// retrying the same selector is still the loop. A different selector, or a
+/// lookup that does not miss, starts over.
+fn apply_lookup_guard(
+    guard: &mut ghost_session::lookup_guard::LookupGuard,
+    name: &str,
+    args: &Value,
+    result: std::result::Result<Value, String>,
+) -> std::result::Result<Value, String> {
+    let missed = result.as_ref().err().is_some_and(|m| is_element_not_found_msg(m));
+    let lookup = is_element_lookup(name, args) || (missed && has_selector(name, args));
+    if !lookup {
+        return result;
+    }
+    if !missed {
+        guard.reset();
+        return result;
+    }
+    let count = guard.record_miss(&lookup_identity(name, args));
+    let Some(hint) = ghost_session::lookup_guard::repeated_miss_guidance(count) else {
+        return result;
+    };
+    let msg = result.unwrap_err();
+    Err(format!("{hint} Selector: {}.\n{msg}", selector_phrase(name, args)))
 }
 
 static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -1024,6 +1159,10 @@ fn dispatch_tool_inner<'a>(
     in_run: bool, // prevent double-routing of ghost_run to avoid infinite recursion
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<Value, String>> + Send + 'a>> {
     Box::pin(async move {
+        // One exit so every route (extended surface, CDP, hidden desktop, the
+        // user's desktop), including validation and stop errors, is scored
+        // against the session's element-lookup streak.
+        let result = async {
         // The emergency stop, before anything else: every route below (the
         // extended surface, CDP, hidden desktops, the user's desktop) and every
         // ghost_run step passes here. The paths themselves check again at the
@@ -1133,6 +1272,9 @@ fn dispatch_tool_inner<'a>(
             None => result,
         };
         attach_target(session, result, prepared.target)
+        }
+        .await;
+        session.with_lookup_guard(|guard| apply_lookup_guard(guard, name, args, result))
     })
 }
 
@@ -5377,6 +5519,86 @@ mod tests {
         let (code, sugg) = classify_error("some unexpected internal thing");
         assert_eq!(code, -32000);
         assert!(sugg.is_none());
+    }
+
+    fn miss(query: &str) -> std::result::Result<serde_json::Value, String> {
+        Err(format!("ghost_find: Element not found: {query}"))
+    }
+
+    #[test]
+    fn repeated_identical_element_misses_tell_the_caller_to_stop() {
+        let mut guard = ghost_session::lookup_guard::LookupGuard::default();
+        let args = json!({ "name": "Indexing requested" });
+        let first = apply_lookup_guard(&mut guard, "ghost_find", &args, miss("Indexing requested")).unwrap_err();
+        assert!(!first.to_lowercase().contains("loop guard"), "the first miss is an ordinary not-found: {first}");
+        assert!(classify_error(&first).1.unwrap().contains("ghost_see"));
+
+        // Looking at the screen does not forgive another try of the same selector.
+        let seen = apply_lookup_guard(&mut guard, "ghost_see", &json!({}), Ok(json!({ "elements": [] })));
+        assert!(seen.is_ok());
+        let shot = apply_lookup_guard(&mut guard, "ghost_screenshot", &json!({}), Ok(json!({})));
+        assert!(shot.is_ok());
+
+        let second = apply_lookup_guard(&mut guard, "ghost_act", &args, miss("Indexing requested")).unwrap_err();
+        assert!(second.starts_with("Loop guard:"), "{second}");
+        assert!(second.contains("2 times"), "{second}");
+        assert!(second.contains("Indexing requested"), "{second}");
+        assert!(second.contains("ghost_screenshot") && second.contains("ghost_see") && second.contains("ghost_snapshot"), "{second}");
+        assert!(second.to_lowercase().contains("do not retry"), "{second}");
+        assert!(second.to_lowercase().contains("dump the ui tree"), "{second}");
+        assert!(second.to_lowercase().contains("change the selector"), "{second}");
+        let (code, hint) = classify_error(&second);
+        assert_eq!(code, -32001);
+        let hint = hint.unwrap();
+        assert!(hint.contains("ghost_screenshot") && hint.contains("ghost_see"), "{hint}");
+        assert!(!hint.contains("mode=deliberate"), "the guard must not recommend another retry: {hint}");
+        let envelope = wrap_envelope(Err(second));
+        assert_eq!(envelope["lookup_loop"], json!(true));
+        assert_eq!(envelope["ok"], json!(false));
+        assert!(envelope["suggested_action"].as_str().unwrap().contains("do not retry"));
+
+        // A 25th identical miss is still the guard, not a fresh "try again".
+        for n in 3..=25 {
+            let msg = apply_lookup_guard(&mut guard, "ghost_find", &args, miss("Indexing requested")).unwrap_err();
+            assert!(msg.contains(&format!("{n} times")), "{msg}");
+            assert!(msg.starts_with("Loop guard:"));
+        }
+    }
+
+    #[test]
+    fn a_different_selector_or_a_hit_ends_the_lookup_loop() {
+        let mut guard = ghost_session::lookup_guard::LookupGuard::default();
+        let indexing = json!({ "name": "Indexing requested", "window": "Notes" });
+        apply_lookup_guard(&mut guard, "ghost_find", &indexing, miss("Indexing requested")).unwrap_err();
+        let other = json!({ "name": "Indexing requested", "window": "Mail" });
+        let switched = apply_lookup_guard(&mut guard, "ghost_find", &other, miss("Indexing requested")).unwrap_err();
+        assert!(!switched.to_lowercase().contains("loop guard"), "a different window is a different lookup");
+
+        let args = json!({ "name": "Save" });
+        apply_lookup_guard(&mut guard, "ghost_find", &args, miss("Save")).unwrap_err();
+        let hit = apply_lookup_guard(&mut guard, "ghost_find", &args, Ok(json!({ "name": "Save" })));
+        assert!(hit.is_ok());
+        let again = apply_lookup_guard(&mut guard, "ghost_find", &args, miss("Save")).unwrap_err();
+        assert!(!again.to_lowercase().contains("loop guard"), "a hit resets the streak");
+
+        // The text ghost_act would type is not part of the selector.
+        let type_a = json!({ "name": "Title", "action": "type", "text": "one" });
+        let type_b = json!({ "name": "Title", "action": "type", "text": "two" });
+        apply_lookup_guard(&mut guard, "ghost_act", &type_a, miss("Title")).unwrap_err();
+        let second = apply_lookup_guard(&mut guard, "ghost_act", &type_b, miss("Title")).unwrap_err();
+        assert!(second.contains("Loop guard:"), "{second}");
+
+        // For an OCR find, the text is the selector.
+        let mut guard = ghost_session::lookup_guard::LookupGuard::default();
+        apply_lookup_guard(&mut guard, "ghost_find_text_local", &json!({ "text": "Foo" }), miss("Foo")).unwrap_err();
+        let other_text = apply_lookup_guard(
+            &mut guard,
+            "ghost_find_text_local",
+            &json!({ "text": "Bar" }),
+            miss("Bar"),
+        )
+        .unwrap_err();
+        assert!(!other_text.to_lowercase().contains("loop guard"));
     }
 
     #[test]
