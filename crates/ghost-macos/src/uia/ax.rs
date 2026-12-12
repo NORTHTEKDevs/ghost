@@ -31,6 +31,8 @@ pub const AX_NOT_IMPLEMENTED: AXError = -25208;
 
 const AX_VALUE_CGPOINT: u32 = 1;
 const AX_VALUE_CGSIZE: u32 = 2;
+/// `kAXValueCFRangeType`. `AXSelectedTextRange` is a CFRange of UTF-16 units.
+const AX_VALUE_CF_RANGE: u32 = 4;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
@@ -45,6 +47,7 @@ extern "C" {
     fn AXUIElementCopyElementAtPosition(el: CFTypeRef, x: f32, y: f32, out: *mut CFTypeRef) -> AXError;
     fn AXUIElementSetMessagingTimeout(el: CFTypeRef, secs: f32) -> AXError;
     fn AXValueGetValue(value: CFTypeRef, ty: u32, out: *mut c_void) -> bool;
+    fn AXValueCreate(ty: u32, value: *const c_void) -> CFTypeRef;
 }
 
 /// Whether the app that launched this process is trusted for Accessibility.
@@ -225,6 +228,29 @@ impl Ax {
         self.set_raw(name, v.as_CFTypeRef())
     }
 
+    /// Set a CFRange attribute (`AXSelectedTextRange`). `location` and `length`
+    /// are UTF-16 units, which is what AX ranges count. A range that does not
+    /// fit in `CFIndex` is refused rather than truncated.
+    pub fn set_cf_range(&self, name: &str, location: i64, length: i64) -> Result<(), AXError> {
+        let location = isize::try_from(location).map_err(|_| AX_NOT_IMPLEMENTED)?;
+        let length = isize::try_from(length).map_err(|_| AX_NOT_IMPLEMENTED)?;
+        #[repr(C)]
+        struct CFRange {
+            location: isize,
+            length: isize,
+        }
+        let range = CFRange { location, length };
+        // SAFETY: `range` is a valid CFRange (two CFIndex). AXValueCreate copies
+        // it and returns an owned (+1) AXValue, or null.
+        let created = unsafe { AXValueCreate(AX_VALUE_CF_RANGE, std::ptr::from_ref(&range).cast()) };
+        if created.is_null() {
+            return Err(AX_NOT_IMPLEMENTED);
+        }
+        // SAFETY: `created` is an owned +1 reference.
+        let owned = unsafe { CFType::wrap_under_create_rule(created) };
+        self.set_raw(name, owned.as_CFTypeRef())
+    }
+
     pub fn set_bool(&self, name: &str, b: bool) -> Result<(), AXError> {
         let v = CFBoolean::from(b);
         self.set_raw(name, v.as_CFTypeRef())
@@ -368,6 +394,23 @@ pub fn focused_window() -> Result<Option<Ax>, AXError> {
     let Some(sys) = Ax::system_wide() else { return Ok(None) };
     let Some(app) = sys.attr("AXFocusedApplication")?.map(|inner| Ax { inner }) else { return Ok(None) };
     Ok(app.element_attr("AXFocusedWindow"))
+}
+
+/// The frontmost app's focused UI element (`AXFocusedUIElement`), if any.
+///
+/// Messaging is bounded to 1.5 s, the same cap as [`Ax::app`]: the default of
+/// 0 waits forever, and a hung target must not stall a clear.
+pub fn focused_ui_element() -> Result<Option<Ax>, AXError> {
+    let Some(sys) = Ax::system_wide() else { return Ok(None) };
+    // SAFETY: each receiver holds a valid element. The timeout is a plain f32.
+    unsafe { AXUIElementSetMessagingTimeout(sys.inner.as_CFTypeRef(), 1.5) };
+    let Some(app) = sys.attr("AXFocusedApplication")?.map(|inner| Ax { inner }) else { return Ok(None) };
+    // SAFETY: `app` holds a valid element.
+    unsafe { AXUIElementSetMessagingTimeout(app.inner.as_CFTypeRef(), 1.5) };
+    let Some(el) = app.element_attr("AXFocusedUIElement") else { return Ok(None) };
+    // SAFETY: `el` holds a valid element.
+    unsafe { AXUIElementSetMessagingTimeout(el.inner.as_CFTypeRef(), 1.5) };
+    Ok(Some(el))
 }
 
 /// Pre-order walk of `root`'s subtree through `AXChildren`; `visit` returns

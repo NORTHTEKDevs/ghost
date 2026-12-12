@@ -23,7 +23,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
         status.setAccessibilityLabel("Approval status")
         approve.frame = NSRect(x: 110, y: 90, width: 100, height: 28)
         approve.target = self; approve.action = #selector(onApprove)
-        [l1, l2, invoice, status, approve].forEach { v.addSubview($0) }
+        // No Edit menu: Cmd+A (Select All) does nothing here. The password
+        // field is the secure-field case for clear_focused_field.
+        let l3 = NSTextField(labelWithString: "Password"); l3.frame = NSRect(x: 20, y: 18, width: 80, height: 20)
+        let password = NSSecureTextField(frame: NSRect(x: 110, y: 16, width: 270, height: 24))
+        password.setAccessibilityLabel("Password")
+        [l1, l2, l3, invoice, status, approve, password].forEach { v.addSubview($0) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

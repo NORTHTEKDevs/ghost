@@ -9,6 +9,7 @@ pub mod cdp_route;
 pub mod click_verify;
 pub mod see_delta;
 pub mod suggest;
+pub mod lookup_guard;
 pub mod orphans;
 #[cfg(windows)]
 pub mod hidden;

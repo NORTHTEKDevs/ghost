@@ -279,3 +279,61 @@ fn an_unscoped_lookup_never_presses_a_background_apps_button() {
     // Naming the window is how a caller reaches it on purpose.
     assert!(tree.find_by_name_in_hwnd(app.hwnd, "Approve").unwrap().is_some());
 }
+
+/// InvoiceApp has no main menu, so Cmd+A (Edit > Select All) does nothing and
+/// a Delete after it only backspaces one character. `clear_focused_field` must
+/// empty the focused field anyway.
+#[test]
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn clear_focused_field_empties_a_menu_less_text_field() {
+    let app = launch();
+    assert!(
+        ghost_macos::uia::tree::ensure_foreground(app.hwnd, 2000).unwrap(),
+        "setup: InvoiceApp never became the focused window"
+    );
+    patterns::set_value(&find(&app, "Invoice", "edit"), "INV-STALE").unwrap();
+    assert_eq!(reread(&app, "Invoice", "edit"), "INV-STALE");
+    find(&app, "Invoice", "edit").set_focus().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    ghost_macos::input::keyboard::clear_focused_field().expect("clear_focused_field");
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(
+        reread(&app, "Invoice", "edit"),
+        "",
+        "clear_focused_field left text in a field whose app has no Edit > Select All menu"
+    );
+}
+
+/// A secure field must not be cleared by writing `AXValue` (that attribute is
+/// the password). The clear still has to empty it: via the selection range
+/// when AX exposes one, otherwise via the text-system key bindings.
+#[test]
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn clear_focused_field_empties_a_secure_field() {
+    let app = launch();
+    assert!(ghost_macos::uia::tree::ensure_foreground(app.hwnd, 2000).unwrap());
+    let field = find(&app, "Password", "edit");
+    field.set_focus().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    ghost_macos::input::keyboard::type_text("secret").expect("type into the secure field");
+    std::thread::sleep(Duration::from_millis(150));
+    let mid = secure_len(&find(&app, "Password", "edit"));
+    println!("LIVE secure field length after typing: {mid:?}");
+    assert_eq!(mid, Some(6), "could not see that the secure field received 'secret'");
+    find(&app, "Password", "edit").set_focus().unwrap();
+    ghost_macos::input::keyboard::clear_focused_field().expect("clear the secure field");
+    std::thread::sleep(Duration::from_millis(150));
+    let after = secure_len(&find(&app, "Password", "edit"));
+    println!("LIVE secure field length after clear: {after:?}");
+    assert_eq!(after, Some(0), "secure field was not cleared");
+}
+
+/// Length of a secure field without reading its text. `AXNumberOfCharacters`
+/// is the count; a bullet-string `AXValue` is only a fallback.
+fn secure_len(el: &UiaElement) -> Option<i64> {
+    let ax = el.ax()?;
+    if let Some(n) = ax.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok()) {
+        return Some(n);
+    }
+    ax.string_attr("AXValue").filter(|s| !s.is_empty()).map(|s| s.chars().count() as i64)
+}
