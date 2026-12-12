@@ -95,3 +95,73 @@ fn foreground_type_into_a_secure_field_reports_the_character_count() {
         assert_eq!((landed, counted), (n, n));
     }
 }
+
+/// One background `type` into `label`: the result (or the error text) and what the app holds afterwards.
+fn act_background_type(rt: &tokio::runtime::Runtime, session: &GhostSession, app: &mut App, label: &str, text: &str) -> (Result<Value, String>, String) {
+    app.reset(label);
+    app.guard("session background type");
+    let hwnd = Some(app.hwnd);
+    let r = rt.block_on(session.act_background("Secure Test", By::Name(label.into()), "type", Some(text), None, hwnd, Some("edit")));
+    (r.map_err(|e| e.to_string()), app.wait_truth(&label.to_lowercase(), |v| v == text, 300))
+}
+
+#[test]
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn background_type_sets_the_ax_value_and_reads_it_back() {
+    let (rt, session, n) = (runtime(), GhostSession::new().unwrap(), n_iter());
+    let mut app = launch(true, false);
+    for text in SAMPLES {
+        let (mut landed, mut verified, mut errors) = (0, 0, 0);
+        for _ in 0..n {
+            let (r, truth) = act_background_type(&rt, &session, &mut app, "Plain", text);
+            landed += (truth == text) as usize;
+            match r {
+                Ok(v) => verified += (v["verified"] == Value::Bool(true) && v["via"] == "value_pattern") as usize,
+                Err(e) => {
+                    errors += 1;
+                    println!("LIVE background plain error: {e}");
+                }
+            }
+        }
+        println!("LIVE background plain {text:?}: landed {landed}/{n}, verified:true via value_pattern {verified}/{n}, errors {errors}/{n}");
+        assert_eq!((landed, verified, errors), (n, n, 0));
+    }
+}
+
+#[test]
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn background_type_into_a_field_that_swallows_the_write_is_not_verified() {
+    let (rt, session, n) = (runtime(), GhostSession::new().unwrap(), n_iter());
+    let mut app = launch(true, false);
+    for text in SAMPLES {
+        let (mut landed, mut verified_false) = (0, 0);
+        for _ in 0..n {
+            let (r, truth) = act_background_type(&rt, &session, &mut app, "Swallow", text);
+            landed += (truth == text) as usize;
+            let v = r.expect("a field that ignores the write is reported, not an error");
+            verified_false += (v["verified"] == Value::Bool(false)) as usize;
+        }
+        println!("LIVE background swallow {text:?}: landed {landed}/{n}, verified:false {verified_false}/{n}");
+        assert_eq!((landed, verified_false), (0, n));
+    }
+}
+
+#[test]
+#[ignore = "live: needs the Accessibility permission and a desktop session"]
+fn background_type_into_a_secure_field_reports_the_character_count() {
+    let (rt, session, n) = (runtime(), GhostSession::new().unwrap(), n_iter());
+    let mut app = launch(true, true);
+    for text in SAMPLES {
+        let (mut landed, mut counted) = (0, 0);
+        for _ in 0..n {
+            let (r, truth) = act_background_type(&rt, &session, &mut app, "Secret", text);
+            landed += (truth == text) as usize;
+            let v = r.expect("background type into a secure field");
+            let count = text.encode_utf16().count();
+            counted += v["note"].as_str().unwrap_or_default().contains(&format!("{count} characters are present, matching the {count} typed")) as usize;
+            assert_eq!((v["verified"].clone(), v["secure"].clone()), (Value::Null, Value::Bool(true)), "{v}");
+        }
+        println!("LIVE background secure {text:?}: landed {landed}/{n}, note reports the count {counted}/{n}");
+        assert_eq!((landed, counted), (n, n));
+    }
+}

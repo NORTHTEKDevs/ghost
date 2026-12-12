@@ -94,6 +94,17 @@ change behaviour.
   lookup took 2.15-2.19 s once. Proven by
   `finds_the_fields_of_a_chrome_page_without_a_manual_accessibility_switch` in
   `crates/ghost-session/tests/live_web_fields.rs`; Electron is UNVERIFIED.
+- **macOS `ghost_act type` works in the background.** It always failed with
+  `'background set_text' is not implemented on macOS yet`: an AX element's
+  window handle is nonzero, so the call took the Win32 `WM_SETTEXT` branch.
+  A macOS element now goes through the AX value write and is read back like
+  any windowless control; a field that ignores the write is reported
+  `verified:false` and one with no settable value is refused, since macOS has
+  no posted-key rung. A secure field gets the same character-count verdict as
+  in the foreground. Proven by the `background_type_*` tests in
+  `crates/ghost-session/tests/live_type_verify.rs`: 0 of 20 typed (an error
+  20 of 20) became 20 of 20 typed and verified. Background clicks are not
+  changed.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

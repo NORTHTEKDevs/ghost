@@ -2969,6 +2969,8 @@ impl GhostSession {
         };
 
         let mut typed_via: &str = "";
+        // The note of a type into a secure field, which replaces the generic one.
+        let mut secure_note: Option<String> = None;
         // Which background route delivered a click (see BackgroundClickMethod).
         let mut click_method: Option<&'static str> = None;
         let mut verified_by: Option<crate::click_verify::Signal> = None;
@@ -2979,7 +2981,9 @@ impl GhostSession {
         let (verified, note): (Option<bool>, Option<&str>) = match action {
             "type" => {
                 let t = text.ok_or_else(|| GhostError::Vision("ghost_act: action=type requires text param".into()))?;
-                let via_message = ctrl_hwnd != 0;
+                // A macOS element's handle is its AX window's, not a control to post
+                // WM_SETTEXT to, so it is always typed through the value rung.
+                let via_message = ctrl_hwnd != 0 && !cfg!(target_os = "macos");
                 let mut rung: &str;
                 let mut note: Option<&str> = None;
                 if via_message && !settext_ok(ctrl_hwnd, el.control_type()) {
@@ -2997,6 +3001,7 @@ impl GhostSession {
                 // Judge the read-back against what the field held before, so
                 // text that was already there does not pass as typed.
                 let before = el.typed_value();
+                let first_before = before.clone();
                 if via_message {
                     // Real Win32 control: WM_SETTEXT. A failure here PROPAGATES -
                     // we do NOT silently fall back to the focus-stealing UIA path.
@@ -3016,10 +3021,15 @@ impl GhostSession {
                 // `None` here: the first rung dispatched nothing.
                 let (el, mut outcome) =
                     if rung.is_empty() { (el, None) } else { read_back_matches(el, &before, t, true).await };
+                // A secure field's value is bullets (see secure_typed_verdict).
+                let mut value_now = if secure { el.typed_value() } else { String::new() };
                 // A field that reformats what it is given ("12" -> "$12.00")
                 // never reads back verbatim; posting the keys after it typed
                 // the text twice. Only an unchanged field gets the next rung.
-                if !via_message && posted_keys_may_follow(outcome) {
+                //
+                // macOS has no posted-key rung (its BackgroundClicker is Unsupported), so
+                // a field that ignored the value write is reported unchanged below.
+                if !via_message && posted_keys_may_follow(outcome) && cfg!(not(target_os = "macos")) {
                     // Second rung: give the field focus with a posted click at its
                     // centre, then post the characters to whatever the window's
                     // thread now reports as focused. Verified by the same read-back;
@@ -3036,13 +3046,28 @@ impl GhostSession {
                     if focus_guard.is_none() {
                         focus_guard = self.foreground_guard_end_within(hwnd_raw, win.pid, fg_before, 0, 60).await;
                     }
-                    let (_el, second) = read_back_matches(el, &before, t, false).await;
+                    let (el, second) = read_back_matches(el, &before, t, false).await;
                     outcome = second;
+                    if secure {
+                        value_now = el.typed_value();
+                    }
                     if outcome == Some(Typed::Unchanged) {
                         note = Some("neither the UIA ValuePattern nor posted keystrokes read back the text; the control may be framework-controlled - confirm by other means or use the foreground policy");
                     }
+                } else if rung.is_empty() {
+                    // Only macOS gets here: nothing was typed, and nothing else can type in the background.
+                    return Err(GhostError::ElementNotInteractable {
+                        element: name,
+                        reason: "has no settable AXValue, and macOS has no background keystroke route; use the foreground policy".into(),
+                    });
                 }
-                let (ok, verdict_note) = typed_verdict(outcome);
+                let (ok, verdict_note) = if secure {
+                    let (verified, n) = secure_typed_verdict(&first_before, &value_now, t);
+                    secure_note = Some(n);
+                    (verified, None)
+                } else {
+                    typed_verdict(outcome)
+                };
                 if note.is_none() {
                     note = verdict_note;
                 }
@@ -3229,6 +3254,9 @@ impl GhostSession {
         }
         if let (Some(obj), true) = (out.as_object_mut(), secure) {
             obj.insert("secure".into(), serde_json::json!(true));
+        }
+        if let (Some(obj), Some(n)) = (out.as_object_mut(), secure_note) {
+            obj.insert("note".into(), serde_json::Value::String(n));
         }
         Ok(out)
     }
