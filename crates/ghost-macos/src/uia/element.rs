@@ -168,6 +168,11 @@ impl UiaElement {
         ax.set_bool("AXFocused", true).map_err(|e| super::ax::ax_error(e, "set_focus (AXFocused)"))
     }
 
+    /// Whether the app reports this element as the one with keyboard focus.
+    pub fn has_focus(&self) -> bool {
+        self.ax.as_ref().and_then(|ax| ax.bool_attr("AXFocused")) == Some(true)
+    }
+
     pub fn native_window_handle(&self) -> isize {
         self.window
     }

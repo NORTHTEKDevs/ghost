@@ -107,14 +107,21 @@ change behaviour.
   `crates/ghost-session/tests/live_type_verify.rs`: 0 of 20 typed (an error
   20 of 20) became 20 of 20 typed and verified. Background clicks are not
   changed.
+- **macOS `ghost_act type` clears and pastes only into its own field.** The
+  fallback for a write that did not land posts select-all, Delete and a paste
+  to whatever has the keyboard focus. It now runs only when the target's app is
+  in front and the field is focused; otherwise the type is reported
+  `verified: false`.
 - **`ghost_act type` into a web contenteditable reaches the page.** Chrome
   gives a contenteditable and a `<textarea>` the same accessibility role, and
   an `AXValue` write into the first puts the text in the DOM but sends no
   `input` event, so the page's own script never saw it (0 of 20) while ghost
   said `verified:true` (20 of 20). On macOS, with the browser confirmed in
-  front, a web text area is now emptied and typed with real key events (20 of
-  20 seen by the page); in the background, or without focus, a web text area is
-  reported `verified: null` with the reason. `Tab::type_text` with
+  front and the field focused, a web text area is now emptied and typed with
+  real key events (20 of 20 seen by the page). In the background, without
+  focus, or for text with a line break or a tab (typed as Return it would send
+  a half-written chat message), the accessibility write stays and the result is
+  `verified: null` with the reason. `Tab::type_text` with
   `clear=true` also cleared nothing in a contenteditable and returned
   `newOLD`; it now selects its contents first, on every platform, and only
   the contents of the selected element, not the whole editor around it. Proven by

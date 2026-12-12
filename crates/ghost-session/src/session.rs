@@ -443,7 +443,14 @@ fn typed_verdict(outcome: Option<Typed>) -> (Option<bool>, Option<&'static str>)
 
 /// Why a type into a web text area is not reported verified: see
 /// `GhostElement::is_web_text_area`.
-const WEB_TEXT_AREA_NOTE: &str = "the text is in the page's DOM, but this web text area may be a contenteditable element, which gets no input event from an accessibility write, so the page's own script may not have seen it - UNVERIFIED for the page; foreground typing sends real key events";
+const WEB_TEXT_AREA_NOTE: &str = "the text is in the page's DOM, but this web text area may be a contenteditable element, which gets no input event from an accessibility write, so the page's own script may not have seen it - UNVERIFIED for the page; text with no line break or tab is sent as real key events when the field is in front and focused";
+
+/// Whether typing `text` as key events only inserts it. A line break is typed
+/// as Return, which sends the half-written message in most chat boxes, and a
+/// tab moves the focus, so the rest would land in another field.
+fn keys_only_insert(text: &str) -> bool {
+    !text.contains(['\n', '\r', '\t'])
+}
 
 /// The foreground type's read-back: the `verified` verdict, its note, and
 /// whether the field read exactly as before (the one case worth retyping).
@@ -2635,7 +2642,8 @@ impl GhostSession {
         // Set when `type` is verified by reading the field back (see reads_back_type).
         let mut typed_back: Option<TypedBack> = None;
         // Whether the text went in as key events: a web text area is typed that
-        // way when its app is confirmed in front, and otherwise set through accessibility.
+        // way when it is confirmed in front and focused and the text is plain
+        // (see keys_only_insert), and otherwise set through accessibility.
         let web_text_area = action == "type" && el.is_web_text_area();
         let mut typed_by_keys = false;
         loop {
@@ -2660,12 +2668,11 @@ impl GhostSession {
                 "click" => el.click()?,
                 "type" => {
                     let t = text.ok_or_else(|| GhostError::Vision("ghost_act: action=type requires text param".into()))?;
-                    if web_text_area && focus_confirmed && el.owns_foreground() {
+                    if web_text_area && focus_confirmed && keys_only_insert(t) && el.focus_for_keys() {
                         // Real key events reach the page's own script, which an
                         // accessibility write into a contenteditable never does. Empty
                         // the field first (the write does not need the page to hear it),
                         // then type into the focused field.
-                        let _ = el.set_focus();
                         el.type_text("")?;
                         crate::engine::input::keyboard::type_text(t).map_err(GhostError::Core)?;
                         typed_by_keys = true;
@@ -2733,7 +2740,11 @@ impl GhostSession {
             Some(b) => b.unchanged,
             None => verification.as_ref().map(|v| !v.changed).unwrap_or(false),
         };
-        if action == "type" && el.is_editable() && no_effect {
+        // The clear and the paste go to whatever has the keyboard focus. On macOS
+        // a swallowed write gets here even when the window could not be raised,
+        // and they would then empty a field of the app the human is using.
+        let keys_reach = |el: &crate::GhostElement| !cfg!(target_os = "macos") || el.focus_for_keys();
+        if action == "type" && el.is_editable() && no_effect && keys_reach(&el) {
             if let Some(t) = text {
                 let _ = el.set_focus();
                 let fg_before = crate::engine::system::foreground_window();
@@ -3037,6 +3048,13 @@ impl GhostSession {
                     if let Err(e) = el.type_text_background(t) {
                         // No ValuePattern (contenteditable editors, some custom
                         // widgets): go straight to the keystroke rung below.
+                        // macOS has no such rung, so there only a field without a
+                        // settable value goes on (to be refused below); a stop, a
+                        // missing permission or a dead element keeps its own error.
+                        #[cfg(target_os = "macos")]
+                        if !matches!(e, GhostError::Core(crate::engine::error::CoreError::Unsupported { .. })) {
+                            return Err(e);
+                        }
                         tracing::debug!("ValuePattern type failed, trying posted keys: {e}");
                         rung = "";
                     }
@@ -3840,8 +3858,17 @@ mod act_result_tests {
 mod typed_back_tests {
     //! A foreground type read back from the field: a swallowed write is not
     //! verified, and a secure field's bullets are counted, never judged as text.
-    use super::{secure_typed_verdict, typed_verdict};
+    use super::{keys_only_insert, secure_typed_verdict, typed_verdict};
     use crate::engine::input::readback::judge_typed;
+
+    /// Return submits a chat box and Tab leaves the field, so such text is not typed as keys.
+    #[test]
+    fn text_with_a_line_break_or_a_tab_is_not_typed_as_keys() {
+        assert!(keys_only_insert("Dummy-Pass-123! \u{65e5}\u{672c} \u{1f600}"));
+        for text in ["one\ntwo", "one\r\ntwo", "one\rtwo", "trailing\n", "a\tb"] {
+            assert!(!keys_only_insert(text), "{text:?}");
+        }
+    }
 
     #[test]
     fn a_swallowed_write_reads_back_unverified() {

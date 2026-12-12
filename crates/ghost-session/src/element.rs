@@ -69,14 +69,28 @@ impl GhostElement {
         }
     }
 
-    /// True when the OS foreground window belongs to the app that owns this
-    /// element, so a key event posted now reaches that app. macOS only; the
-    /// other engines return false (nothing there asks).
-    pub fn owns_foreground(&self) -> bool {
+    /// Focus this element and report whether a key event posted now would
+    /// reach it: its app owns the OS foreground window and the element itself
+    /// has the keyboard focus. Without the second half the keys land in
+    /// another field of the same app. Waits up to 300 ms, as a browser moves
+    /// the focus asynchronously. macOS only; the other engines return false
+    /// (nothing there asks).
+    pub fn focus_for_keys(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            let front = crate::engine::system::window_pid(crate::engine::system::foreground_window());
-            front != 0 && self.inner.ax().and_then(|ax| ax.pid()) == Some(front)
+            let _ = self.set_focus();
+            let reaches = || {
+                let front = crate::engine::system::window_pid(crate::engine::system::foreground_window());
+                front != 0 && self.inner.ax().and_then(|ax| ax.pid()) == Some(front) && self.inner.has_focus()
+            };
+            let t0 = std::time::Instant::now();
+            while !reaches() {
+                if t0.elapsed() >= std::time::Duration::from_millis(300) {
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            true
         }
         #[cfg(not(target_os = "macos"))]
         {
