@@ -335,5 +335,6 @@ fn secure_len(el: &UiaElement) -> Option<i64> {
     if let Some(n) = ax.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok()) {
         return Some(n);
     }
-    ax.string_attr("AXValue").filter(|s| !s.is_empty()).map(|s| s.chars().count() as i64)
+    // An empty AXValue is an empty field: a holding NSSecureTextField reads as bullets.
+    ax.string_attr("AXValue").map(|s| s.chars().count() as i64)
 }
