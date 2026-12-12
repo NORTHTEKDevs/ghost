@@ -14,7 +14,9 @@ command by command, including what this page predicted wrongly, is in
 
 Permissions belong to the app that launched `ghost` (your terminal or MCP host),
 not to the binary: Accessibility for discovery and actions, Screen & System
-Audio Recording for screenshots. `ghost doctor` checks both. The live suite is
+Audio Recording for screenshots. `ghost doctor` checks both and, in a local
+GUI session, asks macOS to prompt once for whichever is missing (tests, CI,
+SSH and headless sessions only print the path). The live suite is
 `cargo test -p ghost-macos --test live_ax -- --ignored --test-threads=1`; it
 needs Xcode's `swiftc`, or `GHOST_LIVE_APP` set to a prebuilt test app.
 

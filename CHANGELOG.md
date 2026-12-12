@@ -43,6 +43,12 @@ change behaviour.
   the error and `suggested_action` say to take a screenshot (`ghost_screenshot`)
   or dump the UI tree (`ghost_see` or `ghost_snapshot`) and change the
   selector, instead of retrying that lookup.
+- **macOS asks for Accessibility and Screen Recording.** The first action that
+  needs a missing grant, and `ghost doctor`, call `AXIsProcessTrustedWithOptions`
+  (with `kAXTrustedCheckOptionPrompt`) and `CGRequestScreenCaptureAccess` once
+  per process. Tests, CI, SSH and headless sessions do not ask. The error names
+  the permission, `System Settings → Privacy & Security → …`, and the host to
+  enable (Terminal, iTerm2, Cursor, VS Code, or the Ghost binary).
 - **macOS name and role lookups stay in one window.** With no window named they
   search the focused window only and return not found, instead of falling back
   to every window of every app and pressing another app's button whose name

@@ -4,8 +4,9 @@
 //! Every function is a direct call into the OS and keeps the raw `AXError`
 //! code of a failure. The one that matters most is `kAXErrorAPIDisabled`
 //! (-25211): the app that launched this process has not been granted
-//! Accessibility in System Settings > Privacy & Security. Nothing here tries to
-//! work around that; [`ax_error`] reports it.
+//! Accessibility in System Settings → Privacy & Security. [`ax_error`] reports
+//! it and, outside tests and headless sessions, asks once via
+//! [`crate::permissions::prompt_for_accessibility`].
 
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -61,11 +62,12 @@ pub fn is_trusted() -> bool {
 /// permission to grant; everything else keeps its code and name.
 pub fn ax_error(code: AXError, ctx: &str) -> CoreError {
     if code == AX_API_DISABLED {
-        return CoreError::Desktop(format!(
-            "macOS Accessibility permission not granted (AXError {code} kAXErrorAPIDisabled) in {ctx}. \
-             Grant Accessibility to the app that launched this process (your terminal, or the MCP host) \
-             in System Settings > Privacy & Security > Accessibility, then restart it"
-        ));
+        // The dialog is once per process. Entry points also ask before the
+        // call; this covers an AX failure that did not go through them.
+        crate::permissions::prompt_for_accessibility();
+        return CoreError::Desktop(crate::permissions::accessibility_denied(&format!(
+            "AXError {code} (kAXErrorAPIDisabled) in {ctx}"
+        )));
     }
     let name = match code {
         AX_NO_VALUE => "kAXErrorNoValue",
@@ -115,6 +117,7 @@ impl Ax {
     }
 
     pub fn system_wide() -> Option<Self> {
+        crate::permissions::prompt_for_accessibility();
         // SAFETY: no arguments; returns +1 reference.
         Self::from_create(unsafe { AXUIElementCreateSystemWide() })
     }
@@ -367,6 +370,7 @@ pub fn gui_pids() -> Vec<i32> {
 /// Every AX window of every GUI app. An untrusted process gets
 /// `Err(kAXErrorAPIDisabled)` from the first app.
 pub fn all_windows() -> Result<Vec<Ax>, AXError> {
+    crate::permissions::prompt_for_accessibility();
     let mut out = Vec::new();
     let mut first_err = None;
     for pid in gui_pids() {

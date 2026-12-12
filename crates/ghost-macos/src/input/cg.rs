@@ -4,7 +4,8 @@
 //! macOS drops a synthetic event silently when the app that launched Ghost is
 //! not trusted for Accessibility: `CGEventPost` returns nothing either way.
 //! So every post checks the grant first and fails with an error naming it,
-//! rather than report input that never arrived.
+//! rather than report input that never arrived. The first post in a process
+//! also asks once, via [`crate::permissions::prompt_for_accessibility`].
 
 use std::time::Duration;
 
@@ -23,10 +24,9 @@ pub(crate) fn require_trust(trusted: bool) -> Result<(), CoreError> {
         return Ok(());
     }
     Err(CoreError::Desktop(
-        "macOS Accessibility permission not granted, so synthetic keyboard and mouse input would be \
-         dropped silently. Grant Accessibility to the app that launched this process (your terminal, or \
-         the MCP host) in System Settings > Privacy & Security > Accessibility, then restart it"
-            .into(),
+        crate::permissions::accessibility_denied(
+            "synthetic keyboard and mouse input would be dropped silently",
+        ),
     ))
 }
 
@@ -38,6 +38,7 @@ pub(crate) fn source() -> Result<CGEventSource, CoreError> {
 
 /// Post `events` in order at the HID tap, after the Accessibility check.
 pub(crate) fn post_all(events: &[CGEvent]) -> Result<(), CoreError> {
+    crate::permissions::prompt_for_accessibility();
     require_trust(crate::uia::ax::is_trusted())?;
     for e in events {
         e.post(CGEventTapLocation::HID);
@@ -53,7 +54,17 @@ mod tests {
     #[test]
     fn without_accessibility_input_fails_instead_of_vanishing() {
         let e = require_trust(false).expect_err("a dropped event must not read as sent");
-        assert!(matches!(&e, CoreError::Desktop(m) if m.contains("Accessibility")), "{e}");
+        let CoreError::Desktop(m) = &e else {
+            panic!("{e}")
+        };
+        assert!(m.contains("Accessibility"), "{m}");
+        assert!(
+            m.contains("System Settings → Privacy & Security → Accessibility"),
+            "{m}"
+        );
+        assert!(m.contains("restart"), "{m}");
+        assert!(m.contains("iTerm2"), "{m}");
+        assert!(m.contains("VS Code"), "{m}");
         assert!(require_trust(true).is_ok());
     }
 
@@ -62,7 +73,9 @@ mod tests {
     #[test]
     fn post_all_checks_the_grant_first() {
         if !crate::uia::ax::is_trusted() {
-            assert!(matches!(post_all(&[]), Err(CoreError::Desktop(m)) if m.contains("Accessibility")));
+            assert!(
+                matches!(post_all(&[]), Err(CoreError::Desktop(m)) if m.contains("Accessibility"))
+            );
         }
     }
 }
