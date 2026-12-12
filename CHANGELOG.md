@@ -37,7 +37,9 @@ change behaviour.
   that is safe: a settable `AXValue` on a non-secure text field, or a
   selection range — and the key fallback selects with the text-system bindings
   (Cmd+Up/Left, Shift+Cmd+Down/Right) as well as Cmd+A. Secure fields are
-  never written through `AXValue`. A web area is not either.
+  never written through `AXValue`. A web area is not either, nor is a web text
+  area: it may be a contenteditable element, whose page would not hear of the
+  write, so it is cleared with the keys.
 - **Repeated identical element misses tell the caller to stop.** After two
   consecutive `Element not found` results for the same selector in a session,
   the error and `suggested_action` say to take a screenshot (`ghost_screenshot`)
@@ -68,6 +70,75 @@ change behaviour.
 - **`ghost_browser_launch` finds Chrome, Chromium, Edge and Brave on macOS.**
   Discovery only looked on `PATH`; the browsers are app bundles under
   `/Applications` and `~/Applications`.
+- **macOS reports a password field as secure.** `AXSecureTextField` is a plain
+  `AXTextField` with a subrole, so it mapped to `edit` like any text field and
+  nothing said its value is bullets. `UiaElement::is_secure()` reads the
+  subrole, and `ghost_act` results carry `"secure": true`. Proven by
+  `reports_a_secure_text_field_as_secure` in `crates/ghost-macos/tests/live_fields.rs`.
+- **macOS `ghost_act type` no longer says `verified:true` on a field that
+  ignored the write.** The foreground path judged a type by a screen change, and
+  a caret blink is a screen change. On macOS it now re-reads the field's
+  `AXValue` and judges it like the background path (`judge_typed`), reporting
+  `verified_by: "read_back"`; a field with no readable value keeps the screen
+  check and says so in `note`. A secure field's value is hidden, so it reports
+  `verified: null` and how many characters are present instead of a false
+  "input mask" failure. Windows and Linux are unchanged. Proven by
+  `crates/ghost-session/tests/live_type_verify.rs`: a field that swallows the
+  write went from `verified:true` 20/20 with nothing typed to `verified:false`
+  20/20.
+- **macOS finds the fields of a Chrome or Electron page.** Chromium builds its
+  accessibility tree for page content only after a client asks, so a search
+  saw the browser chrome and nothing in the page (0 of 18 fields found in 8 s,
+  no error). A search that finds nothing in a Chromium or Electron window now
+  sets `AXEnhancedUserInterface` on that app (and tries `AXManualAccessibility`
+  for Electron), once per pid, waits up to 3 s for the web area and searches
+  again. Other apps are never touched. Chrome 145: 18 of 18 found, the first
+  lookup took 2.15-2.19 s once. Proven by
+  `finds_the_fields_of_a_chrome_page_without_a_manual_accessibility_switch` in
+  `crates/ghost-session/tests/live_web_fields.rs`; Electron is UNVERIFIED.
+- **macOS `ghost_act type` works in the background.** It always failed with
+  `'background set_text' is not implemented on macOS yet`: an AX element's
+  window handle is nonzero, so the call took the Win32 `WM_SETTEXT` branch.
+  A macOS element now goes through the AX value write and is read back like
+  any windowless control; a field that ignores the write is reported
+  `verified:false` and one with no settable value is refused, since macOS has
+  no posted-key rung. A secure field gets the same character-count verdict as
+  in the foreground. Proven by the `background_type_*` tests in
+  `crates/ghost-session/tests/live_type_verify.rs`: 0 of 20 typed (an error
+  20 of 20) became 20 of 20 typed and verified. Background clicks are not
+  changed.
+- **macOS `ghost_act type` clears and pastes only into its own field.** The
+  fallback for a write that did not land posts select-all, Delete and a paste
+  to whatever has the keyboard focus. It now runs only when the target's app is
+  in front and the field is focused; otherwise the type is reported
+  `verified: false`.
+- **`ghost_act type` into a web contenteditable reaches the page.** Chrome
+  gives a contenteditable and a `<textarea>` the same accessibility role, and
+  an `AXValue` write into the first puts the text in the DOM but sends no
+  `input` event, so the page's own script never saw it (0 of 20) while ghost
+  said `verified:true` (20 of 20). On macOS, with the browser confirmed in
+  front and the field focused, a web text area is now emptied and typed with
+  real key events (20 of 20 seen by the page). In the background, without
+  focus, or for text with a line break or a tab (typed as Return it would send
+  a half-written chat message), the accessibility write stays and the result is
+  `verified: null` with the reason. `Tab::type_text` with
+  `clear=true` also cleared nothing in a contenteditable and returned
+  `newOLD`; it now selects its contents first, on every platform, and only
+  the contents of the selected element, not the whole editor around it. Proven by
+  `foreground_type_reaches_the_page_in_every_kind_of_field` and
+  `background_type_into_a_web_text_area_is_not_reported_verified` in
+  `crates/ghost-session/tests/live_web_fields.rs` and
+  `type_text_with_clear_replaces_what_a_field_holds` in
+  `crates/ghost-browser/tests/tab_type.rs`. A selector inside an iframe is
+  still not reachable by `type_text` (it waits the full 10 s, then fails).
+- **macOS `clear_focused_field` empties a Chrome field every time.** Select All
+  is a menu command Chrome handles in its browser process, so the Delete posted
+  right behind it sometimes reached the page first and left all but the last
+  character (116 of 120 cleared, `Ok` returned). The key fallback now waits
+  40 ms between its select-all keys and Delete (120 of 120, measured with Cmd+A
+  alone, before the menu-independent keys above joined it). Covered by the live
+  test `clear_focused_field_empties_a_chrome_field_every_time` in
+  `crates/ghost-session/tests/live_web_fields.rs`.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

@@ -441,6 +441,82 @@ fn typed_verdict(outcome: Option<Typed>) -> (Option<bool>, Option<&'static str>)
     }
 }
 
+/// Why a type into a web text area is not reported verified: see
+/// `GhostElement::is_web_text_area`.
+const WEB_TEXT_AREA_NOTE: &str = "the text is in the page's DOM, but this web text area may be a contenteditable element, which gets no input event from an accessibility write, so the page's own script may not have seen it - UNVERIFIED for the page; text with no line break or tab is sent as real key events when the field is in front and focused";
+
+/// Whether typing `text` as key events only inserts it. A line break is typed
+/// as Return, which sends the half-written message in most chat boxes, and a
+/// tab moves the focus, so the rest would land in another field.
+fn keys_only_insert(text: &str) -> bool {
+    !text.contains(['\n', '\r', '\t'])
+}
+
+/// The foreground type's read-back: the `verified` verdict, its note, and
+/// whether the field read exactly as before (the one case worth retyping).
+struct TypedBack {
+    verified: Option<bool>,
+    note: Option<String>,
+    unchanged: bool,
+}
+
+/// Whether the foreground type verifies by reading the field back instead of
+/// by a screen change. macOS only: its AXValue is the field's real text, so a
+/// write the app swallowed reads back as unchanged. The other engines keep the
+/// screen-change check until their own read-back is proven the same way. A
+/// field with no readable value (`false`) falls back to the screen change.
+fn reads_back_type(el: &crate::GhostElement) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        el.is_editable() && el.value_readable()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = el;
+        false
+    }
+}
+
+/// A secure field hides its value: AXValue reads one bullet per UTF-16 unit
+/// typed. The count is a weak signal, not a read-back, so a matching count is
+/// reported as `null` (not verified, not failed) and a wrong one as `false`.
+fn secure_typed_verdict(before: &str, after: &str, want: &str) -> (Option<bool>, String) {
+    let (had, has, typed) = (before.chars().count(), after.chars().count(), want.encode_utf16().count());
+    if typed == 0 {
+        return (None, "the text is empty, so there is nothing to read back - confirm the field by other means".into());
+    }
+    if has == 0 {
+        return (Some(false), "secure field: it is empty after the write - the text did not land".into());
+    }
+    if has != typed {
+        return (Some(false), format!("secure field: {has} characters are present but {typed} were typed - the text did not land as typed"));
+    }
+    let same = if had == typed { "; it held the same number before, so this cannot tell the write from the old value" } else { "" };
+    (None, format!("secure field: the OS hides its value, so the text cannot be read back; {has} characters are present, matching the {typed} typed{same} - UNVERIFIED"))
+}
+
+/// Read a field back after a foreground type and judge it (see [`TypedBack`]).
+/// The element is handed back, as [`read_back_matches`] does.
+async fn read_back_typed(el: crate::GhostElement, secure: bool, before: &str, want: &str) -> (crate::GhostElement, TypedBack) {
+    if secure {
+        // The count settles with the write; a few reads cover a slow app.
+        let n = want.encode_utf16().count();
+        let mut now = el.typed_value();
+        for _ in 0..8 {
+            if now.chars().count() == n {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            now = el.typed_value();
+        }
+        let (verified, note) = secure_typed_verdict(before, &now, want);
+        return (el, TypedBack { verified, note: Some(note), unchanged: false });
+    }
+    let (el, outcome) = read_back_matches(el, before, want, true).await;
+    let (verified, note) = typed_verdict(outcome);
+    (el, TypedBack { verified, note: note.map(String::from), unchanged: outcome == Some(Typed::Unchanged) })
+}
+
 /// Upper bound on the on-device WinRT OCR call (typical cost is 50-200ms).
 const OCR_TIMEOUT_MS: u64 = 3000;
 
@@ -2489,7 +2565,7 @@ impl GhostSession {
     /// index-selected (nth-match) path.
     pub async fn act_on_element(
         &self,
-        el: crate::GhostElement,
+        mut el: crate::GhostElement,
         action: &str,
         text: Option<&str>,
     ) -> Result<serde_json::Value> {
@@ -2514,6 +2590,7 @@ impl GhostSession {
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
         let rect = el.bounding_rect();
+        let secure = el.is_secure();
 
         // Anchor the OS foreground to the window that owns the target element.
         // UIA SetFocus alone fails silently for a background console process
@@ -2562,23 +2639,46 @@ impl GhostSession {
         let retryable = action == "type";
         let mut verification;
         let mut attempts = 0u32;
+        // Set when `type` is verified by reading the field back (see reads_back_type).
+        let mut typed_back: Option<TypedBack> = None;
+        // Whether the text went in as key events: a web text area is typed that
+        // way when it is confirmed in front and focused and the text is plain
+        // (see keys_only_insert), and otherwise set through accessibility.
+        let web_text_area = action == "type" && el.is_web_text_area();
+        let mut typed_by_keys = false;
         loop {
             attempts += 1;
 
             // MEDIUM-5: snapshot the foreground HWND before the action to detect focus changes.
             let fg_before = crate::engine::system::foreground_window();
+            // The field's value before the dispatch, for the read-back to judge against.
+            let before_value = (action == "type" && reads_back_type(&el)).then(|| el.typed_value());
             // LOW-9/HIGH-2: capture the foreground region off the tokio thread.
             let capture_rect = self.foreground_window_rect();
-            let before_capture = tokio::task::spawn_blocking(move || capture_region_raw(capture_rect))
-                .await
-                .ok()
-                .and_then(|r| r.ok());
+            let before_capture = if before_value.is_some() {
+                None
+            } else {
+                tokio::task::spawn_blocking(move || capture_region_raw(capture_rect))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+            };
 
             match action {
                 "click" => el.click()?,
                 "type" => {
                     let t = text.ok_or_else(|| GhostError::Vision("ghost_act: action=type requires text param".into()))?;
-                    el.type_text(t)?;
+                    if web_text_area && focus_confirmed && keys_only_insert(t) && el.focus_for_keys() {
+                        // Real key events reach the page's own script, which an
+                        // accessibility write into a contenteditable never does. Empty
+                        // the field first (the write does not need the page to hear it),
+                        // then type into the focused field.
+                        el.type_text("")?;
+                        crate::engine::input::keyboard::type_text(t).map_err(GhostError::Core)?;
+                        typed_by_keys = true;
+                    } else {
+                        el.type_text(t)?;
+                    }
                 }
                 // HIGH-2: no clean UIA pattern - dispatch coordinate equivalents.
                 "double_click" | "right_click" | "hover" => {
@@ -2594,14 +2694,27 @@ impl GhostSession {
                 _ => unreachable!(),
             }
 
-            // Adaptive post-action verification: fast UIs confirm on the first
-            // ~40ms capture; async renders get up to ~240ms before "no change".
-            verification = self.verify_screen_change(before_capture, fg_before).await;
+            // A readable field is verified by what it holds now, not by a pixel
+            // change: a caret blink or focus ring is enough to move the pixels.
+            if let (Some(before), Some(t)) = (before_value.as_deref(), text) {
+                let (back_el, back) = read_back_typed(el, secure, before, t).await;
+                el = back_el;
+                verification = None;
+                let retry = back.unchanged && attempts < 2;
+                typed_back = Some(back);
+                if !retry {
+                    break;
+                }
+            } else {
+                // Adaptive post-action verification: fast UIs confirm on the first
+                // ~40ms capture; async renders get up to ~240ms before "no change".
+                verification = self.verify_screen_change(before_capture, fg_before).await;
 
-            let changed = verification.as_ref().map(|v| v.changed).unwrap_or(false);
-            let can_verify = verification.is_some();
-            if changed || !retryable || !can_verify || attempts >= 2 {
-                break;
+                let changed = verification.as_ref().map(|v| v.changed).unwrap_or(false);
+                let can_verify = verification.is_some();
+                if changed || !retryable || !can_verify || attempts >= 2 {
+                    break;
+                }
             }
             // No change and we can verify - re-anchor focus and try once more.
             if let Some((l, t, r, b)) = rect {
@@ -2623,20 +2736,33 @@ impl GhostSession {
         // missed a small change (false negative), clear+paste re-produces the SAME
         // final content instead of doubling it.
         let mut used_paste = false;
-        if action == "type"
-            && el.is_editable()
-            && verification.as_ref().map(|v| !v.changed).unwrap_or(false)
-        {
+        let no_effect = match &typed_back {
+            Some(b) => b.unchanged,
+            None => verification.as_ref().map(|v| !v.changed).unwrap_or(false),
+        };
+        // The clear and the paste go to whatever has the keyboard focus. On macOS
+        // a swallowed write gets here even when the window could not be raised,
+        // and they would then empty a field of the app the human is using.
+        let keys_reach = |el: &crate::GhostElement| !cfg!(target_os = "macos") || el.focus_for_keys();
+        if action == "type" && el.is_editable() && no_effect && keys_reach(&el) {
             if let Some(t) = text {
                 let _ = el.set_focus();
                 let fg_before = crate::engine::system::foreground_window();
+                let before_value = typed_back.is_some().then(|| el.typed_value());
                 let capture_rect = self.foreground_window_rect();
                 let before_capture = tokio::task::spawn_blocking(move || capture_region_raw(capture_rect))
                     .await.ok().and_then(|r| r.ok());
                 let _ = crate::engine::input::keyboard::clear_focused_field();
                 if self.paste_text(t).await.is_ok() {
                     used_paste = true;
-                    verification = self.verify_screen_change(before_capture, fg_before).await;
+                    match before_value {
+                        // Read the field back again, judged against what it held before the paste.
+                        Some(before) => {
+                            let (_, back) = read_back_typed(el, secure, &before, t).await;
+                            typed_back = Some(back);
+                        }
+                        None => verification = self.verify_screen_change(before_capture, fg_before).await,
+                    }
                 }
             }
         }
@@ -2652,6 +2778,31 @@ impl GhostSession {
         let mut out = Self::act_result_json(name.into(), rect_json, verification, focus_confirmed);
         if let Some(obj) = out.as_object_mut() {
             obj.insert("attempts".into(), serde_json::json!(attempts));
+            if secure {
+                obj.insert("secure".into(), serde_json::json!(true));
+            }
+            match typed_back {
+                Some(mut b) => {
+                    if b.verified == Some(true) && web_text_area && !typed_by_keys {
+                        b.verified = None;
+                        b.note = Some(WEB_TEXT_AREA_NOTE.into());
+                    }
+                    obj.insert("verified".into(), serde_json::json!(b.verified));
+                    obj.insert("verified_by".into(), serde_json::json!("read_back"));
+                    if let Some(n) = b.note {
+                        obj.insert("note".into(), serde_json::json!(n));
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                None if action == "type" => {
+                    obj.insert("verified_by".into(), serde_json::json!("screen_change"));
+                    obj.insert(
+                        "note".into(),
+                        serde_json::json!("this field's value is not readable, so verified only means the screen changed, not that the text landed"),
+                    );
+                }
+                None => {}
+            }
             if used_paste {
                 obj.insert("used_paste_fallback".into(), serde_json::json!(true));
             }
@@ -2828,6 +2979,8 @@ impl GhostSession {
             });
         }
         let rect = el.bounding_rect();
+        let secure = el.is_secure();
+        let web_text_area = el.is_web_text_area();
 
         // A nonzero native window handle means the control is a real Win32 window
         // we can drive with posted messages (BM_CLICK / WM_SETTEXT / WM_LBUTTON*) - 
@@ -2851,6 +3004,8 @@ impl GhostSession {
         };
 
         let mut typed_via: &str = "";
+        // The note of a type into a secure field or a web text area, which replaces the generic one.
+        let mut type_note: Option<String> = None;
         // Which background route delivered a click (see BackgroundClickMethod).
         let mut click_method: Option<&'static str> = None;
         let mut verified_by: Option<crate::click_verify::Signal> = None;
@@ -2861,7 +3016,9 @@ impl GhostSession {
         let (verified, note): (Option<bool>, Option<&str>) = match action {
             "type" => {
                 let t = text.ok_or_else(|| GhostError::Vision("ghost_act: action=type requires text param".into()))?;
-                let via_message = ctrl_hwnd != 0;
+                // A macOS element's handle is its AX window's, not a control to post
+                // WM_SETTEXT to, so it is always typed through the value rung.
+                let via_message = ctrl_hwnd != 0 && !cfg!(target_os = "macos");
                 let mut rung: &str;
                 let mut note: Option<&str> = None;
                 if via_message && !settext_ok(ctrl_hwnd, el.control_type()) {
@@ -2879,6 +3036,7 @@ impl GhostSession {
                 // Judge the read-back against what the field held before, so
                 // text that was already there does not pass as typed.
                 let before = el.typed_value();
+                let first_before = before.clone();
                 if via_message {
                     // Real Win32 control: WM_SETTEXT. A failure here PROPAGATES -
                     // we do NOT silently fall back to the focus-stealing UIA path.
@@ -2890,6 +3048,13 @@ impl GhostSession {
                     if let Err(e) = el.type_text_background(t) {
                         // No ValuePattern (contenteditable editors, some custom
                         // widgets): go straight to the keystroke rung below.
+                        // macOS has no such rung, so there only a field without a
+                        // settable value goes on (to be refused below); a stop, a
+                        // missing permission or a dead element keeps its own error.
+                        #[cfg(target_os = "macos")]
+                        if !matches!(e, GhostError::Core(crate::engine::error::CoreError::Unsupported { .. })) {
+                            return Err(e);
+                        }
                         tracing::debug!("ValuePattern type failed, trying posted keys: {e}");
                         rung = "";
                     }
@@ -2898,10 +3063,15 @@ impl GhostSession {
                 // `None` here: the first rung dispatched nothing.
                 let (el, mut outcome) =
                     if rung.is_empty() { (el, None) } else { read_back_matches(el, &before, t, true).await };
+                // A secure field's value is bullets (see secure_typed_verdict).
+                let mut value_now = if secure { el.typed_value() } else { String::new() };
                 // A field that reformats what it is given ("12" -> "$12.00")
                 // never reads back verbatim; posting the keys after it typed
                 // the text twice. Only an unchanged field gets the next rung.
-                if !via_message && posted_keys_may_follow(outcome) {
+                //
+                // macOS has no posted-key rung (its BackgroundClicker is Unsupported), so
+                // a field that ignored the value write is reported unchanged below.
+                if !via_message && posted_keys_may_follow(outcome) && cfg!(not(target_os = "macos")) {
                     // Second rung: give the field focus with a posted click at its
                     // centre, then post the characters to whatever the window's
                     // thread now reports as focused. Verified by the same read-back;
@@ -2918,13 +3088,33 @@ impl GhostSession {
                     if focus_guard.is_none() {
                         focus_guard = self.foreground_guard_end_within(hwnd_raw, win.pid, fg_before, 0, 60).await;
                     }
-                    let (_el, second) = read_back_matches(el, &before, t, false).await;
+                    let (el, second) = read_back_matches(el, &before, t, false).await;
                     outcome = second;
+                    if secure {
+                        value_now = el.typed_value();
+                    }
                     if outcome == Some(Typed::Unchanged) {
                         note = Some("neither the UIA ValuePattern nor posted keystrokes read back the text; the control may be framework-controlled - confirm by other means or use the foreground policy");
                     }
+                } else if rung.is_empty() {
+                    // Only macOS gets here: nothing was typed, and nothing else can type in the background.
+                    return Err(GhostError::ElementNotInteractable {
+                        element: name,
+                        reason: "has no settable AXValue, and macOS has no background keystroke route; use the foreground policy".into(),
+                    });
                 }
-                let (ok, verdict_note) = typed_verdict(outcome);
+                let (mut ok, verdict_note) = if secure {
+                    let (verified, n) = secure_typed_verdict(&first_before, &value_now, t);
+                    type_note = Some(n);
+                    (verified, None)
+                } else {
+                    typed_verdict(outcome)
+                };
+                if ok == Some(true) && web_text_area {
+                    // The DOM holds the text, but the page may not have been told.
+                    ok = None;
+                    type_note = Some(WEB_TEXT_AREA_NOTE.into());
+                }
                 if note.is_none() {
                     note = verdict_note;
                 }
@@ -3108,6 +3298,12 @@ impl GhostSession {
         }
         if let (Some(obj), Some(g)) = (out.as_object_mut(), focus_guard) {
             obj.insert("focus_guard".into(), g);
+        }
+        if let (Some(obj), true) = (out.as_object_mut(), secure) {
+            obj.insert("secure".into(), serde_json::json!(true));
+        }
+        if let (Some(obj), Some(n)) = (out.as_object_mut(), type_note) {
+            obj.insert("note".into(), serde_json::Value::String(n));
         }
         Ok(out)
     }
@@ -3655,6 +3851,54 @@ mod act_result_tests {
     fn missing_verification_reports_null_not_true() {
         let out = GhostSession::act_result_json(json!("OK"), json!(null), None, true);
         assert!(out["verified"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod typed_back_tests {
+    //! A foreground type read back from the field: a swallowed write is not
+    //! verified, and a secure field's bullets are counted, never judged as text.
+    use super::{keys_only_insert, secure_typed_verdict, typed_verdict};
+    use crate::engine::input::readback::judge_typed;
+
+    /// Return submits a chat box and Tab leaves the field, so such text is not typed as keys.
+    #[test]
+    fn text_with_a_line_break_or_a_tab_is_not_typed_as_keys() {
+        assert!(keys_only_insert("Dummy-Pass-123! \u{65e5}\u{672c} \u{1f600}"));
+        for text in ["one\ntwo", "one\r\ntwo", "one\rtwo", "trailing\n", "a\tb"] {
+            assert!(!keys_only_insert(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_swallowed_write_reads_back_unverified() {
+        // The field took the write without error and still holds what it held.
+        let (verified, note) = typed_verdict(judge_typed("", "", "Dummy-Pass-123!", true));
+        assert_eq!(verified, Some(false));
+        assert!(note.unwrap().contains("did not land"));
+        assert_eq!(typed_verdict(judge_typed("old", "Dummy", "Dummy", true)).0, Some(true));
+    }
+
+    #[test]
+    fn a_secure_field_with_the_typed_count_is_unverified_not_failed() {
+        // One bullet per UTF-16 unit: 15 for the ASCII text, 24 for the emoji and CJK one.
+        let (verified, note) = secure_typed_verdict("", &"\u{2022}".repeat(15), "Dummy-Pass-123!");
+        assert_eq!(verified, None);
+        assert!(note.contains("15 characters are present, matching the 15 typed"), "{note}");
+        let (verified, _) = secure_typed_verdict("", &"\u{f79a}".repeat(24), "p\u{e4}ssw\u{f6}rd \u{65e5}\u{672c}\u{8a9e} \u{1f600} \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}");
+        assert_eq!(verified, None);
+    }
+
+    #[test]
+    fn a_secure_field_with_the_wrong_count_is_not_verified() {
+        assert_eq!(secure_typed_verdict("", "", "abc").0, Some(false));
+        let (verified, note) = secure_typed_verdict("", "\u{2022}\u{2022}", "abc");
+        assert_eq!(verified, Some(false));
+        assert!(note.contains("2 characters are present but 3 were typed"), "{note}");
+        // A count that did not change cannot tell the write from the old value.
+        let (verified, note) = secure_typed_verdict("\u{2022}\u{2022}\u{2022}", "\u{2022}\u{2022}\u{2022}", "abc");
+        assert_eq!(verified, None);
+        assert!(note.contains("cannot tell the write from the old value"), "{note}");
     }
 }
 
