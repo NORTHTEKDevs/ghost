@@ -110,6 +110,12 @@ pub fn type_text(text: &str) -> Result<(), CoreError> {
     cg::post_all(&events)
 }
 
+/// How long the select-all keys get before Delete. Chrome routes Select All, a
+/// menu command, through its browser process, so a Delete posted straight
+/// behind it can reach the page first and leave all but the last character (4
+/// of 120 runs). Measured on Chrome 145: 40 ms cleared 120 of 120.
+const SELECT_ALL_SETTLE: std::time::Duration = std::time::Duration::from_millis(40);
+
 /// Clear the focused text field.
 ///
 /// `Cmd+A` is an Edit > Select All menu key equivalent. An app with no such
@@ -130,12 +136,17 @@ pub fn type_text(text: &str) -> Result<(), CoreError> {
 /// Anything AX cannot confirm falls through to [`clear_plan`]: Cmd+A for
 /// editors that handle that key themselves, then the text-system bindings
 /// (Cmd+Up/Left, Shift+Cmd+Down/Right) which NSTextField, NSTextView,
-/// NSSecureTextField and web inputs honor without a menu, then Delete.
+/// NSSecureTextField and web inputs honor without a menu, then, after
+/// [`SELECT_ALL_SETTLE`], Delete.
 pub fn clear_focused_field() -> Result<(), CoreError> {
     if clear_focused_via_ax() {
         return Ok(());
     }
-    post_keys(&clear_plan(held()))
+    let plan = clear_plan(held());
+    let (select_all, delete) = split_before_delete(&plan);
+    post_keys(select_all)?;
+    std::thread::sleep(SELECT_ALL_SETTLE);
+    post_keys(delete)
 }
 
 pub fn press_key(vk: VIRTUAL_KEY) -> Result<(), CoreError> {
@@ -383,6 +394,12 @@ fn clear_plan(held: CGEventFlags) -> Vec<KeyStep> {
     steps
 }
 
+/// [`clear_plan`] cut where the pause goes: the select-all keys, then Delete
+/// down and up, its last two steps.
+fn split_before_delete(plan: &[KeyStep]) -> (&[KeyStep], &[KeyStep]) {
+    plan.split_at(plan.len() - 2)
+}
+
 /// What `type_text` sends for each part of `text`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stroke {
@@ -489,6 +506,17 @@ mod tests {
     fn a_press_is_a_down_then_an_up_with_the_held_modifiers() {
         let cmd = CGEventFlags::CGEventFlagCommand;
         assert_eq!(press_plan(VIRTUAL_KEY(0x08), cmd), vec![(0x08, true, cmd), (0x08, false, cmd)]);
+    }
+
+    #[test]
+    fn clearing_a_field_posts_the_selection_and_delete_apart() {
+        // The pause goes between the two, with every modifier already let go of:
+        // Delete down and up are the last two steps, and nothing before them is Delete.
+        let plan = clear_plan(CGEventFlags::empty());
+        let (select_all, delete) = split_before_delete(&plan);
+        assert_eq!(delete.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), [(KEY_DELETE, true), (KEY_DELETE, false)]);
+        assert!(select_all.iter().all(|s| s.0 != KEY_DELETE));
+        assert!(select_all.last().unwrap().2.is_empty(), "no modifier is left down across the pause");
     }
 
     #[test]

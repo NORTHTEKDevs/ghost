@@ -113,3 +113,51 @@ fn background_type_into_a_web_text_area_is_not_reported_verified() {
         assert_eq!(verified_true, 0, "{id}: verified:true although the page may not have been told");
     }
 }
+
+/// `clear_focused_field` posts Cmd+A and Delete. In Chrome, Select All is a
+/// menu command routed through the browser process, so a Delete posted right
+/// behind it can reach the page first and leave all but the last character.
+/// `GHOST_LIVE_CLEAR_N` is the runs per field (default 40).
+#[test]
+#[ignore = "live: needs Chrome and the Accessibility permission and a desktop session"]
+fn clear_focused_field_empties_a_chrome_field_every_time() {
+    let n: usize = std::env::var("GHOST_LIVE_CLEAR_N").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
+    let w = Web::launch();
+    assert!(w.find("TextInput").is_some(), "the page's fields must be discoverable");
+    sleep(300);
+    let text = SAMPLES[0];
+    let (mut cleared, mut total) = (0, 0);
+    for (id, name) in [("t", "TextInput"), ("ce", "EditableDiv"), ("fi", "FrameInput")] {
+        let (mut ok, mut left) = (0, std::collections::BTreeMap::<String, usize>::new());
+        for _ in 0..n {
+            w.reset();
+            sleep(40);
+            w.raise();
+            w.find(name).expect("the field").set_focus().ok();
+            let t0 = Instant::now();
+            while w.snap(id)["active"] != Value::Bool(true) && t0.elapsed() < Duration::from_millis(800) {
+                sleep(15);
+            }
+            w.guard("type");
+            ghost_macos::input::type_text(text).expect("type_text");
+            while w.snap(id)["dom"].as_str() != Some(text) && t0.elapsed() < Duration::from_millis(2500) {
+                sleep(15);
+            }
+            w.guard("clear");
+            ghost_macos::input::keyboard::clear_focused_field().expect("clear_focused_field");
+            sleep(250);
+            let dom = w.snap(id)["dom"].as_str().unwrap_or("?").to_string();
+            if dom.is_empty() {
+                ok += 1;
+            } else {
+                *left.entry(dom).or_default() += 1;
+            }
+            ghost_macos::input::keyboard::release_held_modifiers();
+        }
+        println!("LIVE clear {id}: emptied {ok}/{n}, left behind {left:?}");
+        cleared += ok;
+        total += n;
+    }
+    println!("LIVE clear_focused_field in Chrome: {cleared}/{total}");
+    assert_eq!(cleared, total);
+}
