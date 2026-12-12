@@ -2514,6 +2514,7 @@ impl GhostSession {
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
         let rect = el.bounding_rect();
+        let secure = el.is_secure();
 
         // Anchor the OS foreground to the window that owns the target element.
         // UIA SetFocus alone fails silently for a background console process
@@ -2652,6 +2653,9 @@ impl GhostSession {
         let mut out = Self::act_result_json(name.into(), rect_json, verification, focus_confirmed);
         if let Some(obj) = out.as_object_mut() {
             obj.insert("attempts".into(), serde_json::json!(attempts));
+            if secure {
+                obj.insert("secure".into(), serde_json::json!(true));
+            }
             if used_paste {
                 obj.insert("used_paste_fallback".into(), serde_json::json!(true));
             }
@@ -2828,6 +2832,7 @@ impl GhostSession {
             });
         }
         let rect = el.bounding_rect();
+        let secure = el.is_secure();
 
         // A nonzero native window handle means the control is a real Win32 window
         // we can drive with posted messages (BM_CLICK / WM_SETTEXT / WM_LBUTTON*) - 
@@ -3108,6 +3113,9 @@ impl GhostSession {
         }
         if let (Some(obj), Some(g)) = (out.as_object_mut(), focus_guard) {
             obj.insert("focus_guard".into(), g);
+        }
+        if let (Some(obj), true) = (out.as_object_mut(), secure) {
+            obj.insert("secure".into(), serde_json::json!(true));
         }
         Ok(out)
     }

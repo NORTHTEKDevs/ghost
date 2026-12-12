@@ -31,6 +31,15 @@ pub struct UiaElement {
     window: isize,
 }
 
+/// The AX subrole of a password field. Its role is a plain `AXTextField`, so
+/// the role table cannot tell it from any other text field; only the subrole can.
+const SECURE_SUBROLE: &str = "AXSecureTextField";
+
+/// Whether an AX subrole marks a secure (password) text field.
+pub fn is_secure_subrole(subrole: Option<&str>) -> bool {
+    subrole == Some(SECURE_SUBROLE)
+}
+
 /// AX role (and subrole) to the UIA control-type id every engine shares.
 pub fn ax_role_to_id(role: &str, subrole: Option<&str>) -> u32 {
     match role {
@@ -111,6 +120,14 @@ impl UiaElement {
 
     pub fn role_name(&self) -> &'static str {
         role_id_to_name(self.control_type())
+    }
+
+    /// True for a secure (password) text field. It keeps the `edit` role every
+    /// text field has; macOS hides its value (`AXValue` reads one bullet per
+    /// character), so a caller that reads it back must not take the bullets
+    /// for the typed text.
+    pub fn is_secure(&self) -> bool {
+        is_secure_subrole(self.ax.as_ref().and_then(|ax| ax.string_attr("AXSubrole")).as_deref())
     }
 
     pub fn bounding_rect(&self) -> Option<BoundingRect> {
@@ -274,6 +291,17 @@ mod tests {
         }
         assert_eq!(role_id_to_name(ax_role_to_id("AXRadioButton", Some("AXTabButton"))), "radiobutton");
         assert_eq!(role_id_to_name(ax_role_to_id("AXUnheardOf", Some("AXTabButton"))), "tabitem");
+    }
+
+    #[test]
+    fn only_the_secure_subrole_marks_a_secure_field() {
+        // A password field is role AXTextField, subrole AXSecureTextField; it maps to
+        // `edit` like every text field, so the subrole is the only signal.
+        assert!(is_secure_subrole(Some("AXSecureTextField")));
+        assert!(!is_secure_subrole(Some("AXSearchField")));
+        assert!(!is_secure_subrole(None));
+        assert_eq!(role_id_to_name(ax_role_to_id("AXTextField", Some("AXSecureTextField"))), "edit");
+        assert!(!UiaElement::default().is_secure());
     }
 
     #[test]

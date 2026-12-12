@@ -68,6 +68,11 @@ change behaviour.
 - **`ghost_browser_launch` finds Chrome, Chromium, Edge and Brave on macOS.**
   Discovery only looked on `PATH`; the browsers are app bundles under
   `/Applications` and `~/Applications`.
+- **macOS reports a password field as secure.** `AXSecureTextField` is a plain
+  `AXTextField` with a subrole, so it mapped to `edit` like any text field and
+  nothing said its value is bullets. `UiaElement::is_secure()` reads the
+  subrole, and `ghost_act` results carry `"secure": true`. Proven by
+  `reports_a_secure_text_field_as_secure` in `crates/ghost-macos/tests/live_fields.rs`.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops

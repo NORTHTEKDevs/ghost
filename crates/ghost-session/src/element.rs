@@ -40,6 +40,20 @@ impl GhostElement {
         crate::engine::uia::patterns::is_editable_role(self.inner.control_type())
     }
 
+    /// True for a secure (password) text field. Only macOS reports it today: its
+    /// accessibility value is bullets, never the text. The other engines return
+    /// false, which says "not known to be secure", not "readable".
+    pub fn is_secure(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner.is_secure()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     /// True if the element is scrolled/collapsed out of view (stale rect).
     pub fn is_offscreen(&self) -> bool {
         self.inner.is_offscreen()
