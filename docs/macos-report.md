@@ -276,8 +276,11 @@ So the AX half works on macOS 27.0.1 as well. The test binary was built on
 
 - **Any Apple app (act, verify).** I tried and could not close this; see
   section 9. Not run: TextEdit, Calculator, Safari, Finder, SwiftUI, Catalyst,
-  Electron. Electron and Chromium need accessibility switched on per process
-  (`AXManualAccessibility`); not done.
+  Electron. Electron and Chromium need accessibility switched on per process:
+  the engine now sets `AXEnhancedUserInterface` (and tries
+  `AXManualAccessibility`) after a missed search in a Chromium or Electron
+  window. Chrome 145 is proven (18 of 18 fields found); Electron is
+  **UNVERIFIED**.
 - **`AXValue` set is not the same as the app having received an edit.** The
   label shows the text and the AX re-read matches, but an app that validates on
   key events may not have seen a keystroke. The screen-delta check in

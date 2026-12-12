@@ -84,6 +84,16 @@ change behaviour.
   `crates/ghost-session/tests/live_type_verify.rs`: a field that swallows the
   write went from `verified:true` 20/20 with nothing typed to `verified:false`
   20/20.
+- **macOS finds the fields of a Chrome or Electron page.** Chromium builds its
+  accessibility tree for page content only after a client asks, so a search
+  saw the browser chrome and nothing in the page (0 of 18 fields found in 8 s,
+  no error). A search that finds nothing in a Chromium or Electron window now
+  sets `AXEnhancedUserInterface` on that app (and tries `AXManualAccessibility`
+  for Electron), once per pid, waits up to 3 s for the web area and searches
+  again. Other apps are never touched. Chrome 145: 18 of 18 found, the first
+  lookup took 2.15-2.19 s once. Proven by
+  `finds_the_fields_of_a_chrome_page_without_a_manual_accessibility_switch` in
+  `crates/ghost-session/tests/live_web_fields.rs`; Electron is UNVERIFIED.
 - **Background clicks on web controls without InvokePattern.** `ghost_act
   action=click` in the background used to stop at InvokePattern and fail with
   "Element not actionable in background mode" on menu buttons (Chromium drops
