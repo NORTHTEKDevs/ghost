@@ -254,6 +254,26 @@ impl Ax {
         self.set_raw(name, owned.as_CFTypeRef())
     }
 
+    /// True for an `AXTextArea` under an `AXWebArea`: a `<textarea>` or a
+    /// contenteditable element, which Chrome gives the same role, subrole and
+    /// attributes. An `AXValue` write reaches the DOM of both, but only the
+    /// `<textarea>` tells the page's JavaScript with an `input` event.
+    pub fn is_web_text_area(&self) -> bool {
+        if self.string_attr("AXRole").as_deref() != Some("AXTextArea") {
+            return false;
+        }
+        let mut up = self.element_attr("AXParent");
+        // A page's element tree is far shallower than this; the bound stops a cycle.
+        for _ in 0..64 {
+            let Some(parent) = up else { return false };
+            if parent.string_attr("AXRole").as_deref() == Some("AXWebArea") {
+                return true;
+            }
+            up = parent.element_attr("AXParent");
+        }
+        false
+    }
+
     pub fn set_bool(&self, name: &str, b: bool) -> Result<(), AXError> {
         let v = CFBoolean::from(b);
         self.set_raw(name, v.as_CFTypeRef())

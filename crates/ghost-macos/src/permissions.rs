@@ -121,7 +121,8 @@ fn gui_session_present() -> bool {
     true
 }
 
-fn pid_path(pid: i32) -> Option<String> {
+/// The executable path of process `pid`, `None` when it is gone or not ours to read.
+pub(crate) fn pid_path(pid: i32) -> Option<String> {
     let mut buf = [0 as c_char; 4096];
     // SAFETY: `buf` is a valid writable buffer of the length we pass. The
     // kernel writes a path and a trailing NUL, and returns the length.

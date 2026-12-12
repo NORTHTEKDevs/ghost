@@ -8,6 +8,10 @@
 //! `GhostSession::new()` succeeds without the grant and `ghost_shell` and the
 //! CDP browser tools keep working.
 
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use super::ax::{self, Ax};
 use super::element::{ElementDescriptor, UiaElement, INTERACTIVE_ROLES};
 use crate::error::CoreError;
@@ -64,8 +68,70 @@ fn role_matches(searched: &str, el: &UiaElement) -> bool {
     have == want || role_alias_matches(&want, have)
 }
 
-/// Walk `windows`, collecting up to `cap` elements for which `pred` holds.
-fn collect(windows: &[(Ax, isize)], cap: usize, mut pred: impl FnMut(&UiaElement) -> bool) -> Vec<UiaElement> {
+/// How long to wait for a Chromium or Electron app to build its web tree after
+/// being asked to. Measured on Chrome 145: the web area appeared 2.0-2.2 s
+/// after the request.
+const WEB_TREE_WAIT: Duration = Duration::from_secs(3);
+
+/// Pids already asked for a web tree: each is asked once, hit or miss.
+static WEB_TREE_ASKED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Whether the app at `exe` is Chromium or Electron, from its bundle layout:
+/// Chrome, Edge and Brave carry `Frameworks/<executable> Framework.framework`,
+/// Electron apps `Frameworks/Electron Framework.framework`, and CEF apps
+/// `Frameworks/Chromium Embedded Framework.framework`. Only these hold their
+/// accessibility tree back until a client asks, so no other app is touched.
+fn is_chromium_app(exe: &Path, exists: impl Fn(&Path) -> bool) -> bool {
+    let (Some(name), Some(macos_dir)) = (exe.file_name().and_then(|n| n.to_str()), exe.parent()) else { return false };
+    let Some(frameworks) = macos_dir.parent().map(|contents| contents.join("Frameworks")) else { return false };
+    [format!("{name} Framework.framework"), "Electron Framework.framework".into(), "Chromium Embedded Framework.framework".into()]
+        .iter()
+        .any(|f| exists(&frameworks.join(f)))
+}
+
+fn has_web_area(w: &Ax) -> bool {
+    let mut found = false;
+    ax::walk(w, 400, |node, _| {
+        found = node.string_attr("AXRole").as_deref() == Some("AXWebArea");
+        !found
+    });
+    found
+}
+
+/// Make a Chromium or Electron window's page content visible to a search.
+///
+/// Their accessibility tree holds the browser chrome only (54 nodes, no web
+/// area) until a client sets `AXEnhancedUserInterface` on the app, and then
+/// the page appears about 2 s later. `AXManualAccessibility` is the same switch
+/// for Electron; Chrome rejects it with `kAXErrorAttributeUnsupported` and the
+/// set of `AXEnhancedUserInterface` itself returns `kAXErrorNotImplemented`
+/// yet takes effect, so no result is checked. Runs once per pid, only for an
+/// app that is Chromium or Electron and whose window has no web area, and it
+/// blocks up to [`WEB_TREE_WAIT`] for the area. Returns whether it asked.
+fn enable_web_tree(w: &Ax) -> bool {
+    let Some(pid) = w.pid() else { return false };
+    {
+        let mut asked = WEB_TREE_ASKED.lock().unwrap();
+        if asked.contains(&pid) {
+            return false;
+        }
+        asked.push(pid);
+    }
+    if !crate::permissions::pid_path(pid as i32).is_some_and(|exe| is_chromium_app(Path::new(&exe), Path::exists)) || has_web_area(w) {
+        return false;
+    }
+    let Some(app) = Ax::app(pid as i32) else { return false };
+    let _ = app.set_bool("AXManualAccessibility", true);
+    let _ = app.set_bool("AXEnhancedUserInterface", true);
+    let t0 = Instant::now();
+    while t0.elapsed() < WEB_TREE_WAIT && !has_web_area(w) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+/// One pass over `windows`: up to `cap` elements for which `pred` holds.
+fn walk_windows(windows: &[(Ax, isize)], cap: usize, pred: &mut impl FnMut(&UiaElement) -> bool) -> Vec<UiaElement> {
     let mut out = Vec::new();
     for (w, h) in windows {
         ax::walk(w, WALK_CAP, |node, _| {
@@ -78,6 +144,17 @@ fn collect(windows: &[(Ax, isize)], cap: usize, mut pred: impl FnMut(&UiaElement
         if out.len() >= cap {
             break;
         }
+    }
+    out
+}
+
+/// Walk `windows`, collecting up to `cap` elements for which `pred` holds. A
+/// search that finds nothing in a Chromium or Electron window asks it for its
+/// web tree (see [`enable_web_tree`]) and searches once more.
+fn collect(windows: &[(Ax, isize)], cap: usize, mut pred: impl FnMut(&UiaElement) -> bool) -> Vec<UiaElement> {
+    let out = walk_windows(windows, cap, &mut pred);
+    if out.is_empty() && windows.iter().any(|(w, _)| enable_web_tree(w)) {
+        return walk_windows(windows, cap, &mut pred);
     }
     out
 }
@@ -388,6 +465,18 @@ mod tests {
         assert!(matches!(WindowState::from_str("maximize"), Some(WindowState::Maximize)));
         assert!(matches!(WindowState::from_str("close"), Some(WindowState::Close)));
         assert!(WindowState::from_str("invalid").is_none());
+    }
+
+    #[test]
+    fn only_chromium_and_electron_bundles_are_asked_for_a_web_tree() {
+        let has = |dirs: &'static [&'static str]| move |p: &Path| dirs.iter().any(|d| p.to_str() == Some(*d));
+        let chrome = Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+        assert!(is_chromium_app(chrome, has(&["/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework"])));
+        let electron = Path::new("/Applications/Slack.app/Contents/MacOS/Slack");
+        assert!(is_chromium_app(electron, has(&["/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework"])));
+        // A native app (Notes, Calculator, an AppKit test app) is never touched.
+        assert!(!is_chromium_app(Path::new("/System/Applications/Notes.app/Contents/MacOS/Notes"), |_| false));
+        assert!(!is_chromium_app(Path::new("/tmp/ghost-macos-SecureApp"), |_| false));
     }
 
     #[test]

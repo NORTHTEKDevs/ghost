@@ -543,10 +543,15 @@ impl Tab {
             sel = js_string(selector),
             clear = if clear {
                 // Fire input+change so framework-controlled inputs (React, Vue) see
-                // the reset instead of silently restoring their old state.
+                // the reset instead of silently restoring their old state. A
+                // contenteditable has no value to reset: select its contents so the
+                // insert below replaces them instead of landing next to them. A
+                // range, not execCommand('selectAll'): that selects the whole
+                // editor (or page) when `el` is one block inside it.
                 "if ('value' in el) { el.value = ''; \
                  el.dispatchEvent(new Event('input', {bubbles: true})); \
-                 el.dispatchEvent(new Event('change', {bubbles: true})); }"
+                 el.dispatchEvent(new Event('change', {bubbles: true})); } \
+                 else if (el.isContentEditable) { getSelection().selectAllChildren(el); }"
             } else {
                 ""
             }

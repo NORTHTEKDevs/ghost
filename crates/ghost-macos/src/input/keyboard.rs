@@ -110,6 +110,12 @@ pub fn type_text(text: &str) -> Result<(), CoreError> {
     cg::post_all(&events)
 }
 
+/// How long the select-all keys get before Delete. Chrome routes Select All, a
+/// menu command, through its browser process, so a Delete posted straight
+/// behind it can reach the page first and leave all but the last character (4
+/// of 120 runs). Measured on Chrome 145: 40 ms cleared 120 of 120.
+const SELECT_ALL_SETTLE: std::time::Duration = std::time::Duration::from_millis(40);
+
 /// Clear the focused text field.
 ///
 /// `Cmd+A` is an Edit > Select All menu key equivalent. An app with no such
@@ -119,7 +125,10 @@ pub fn type_text(text: &str) -> Result<(), CoreError> {
 /// The Accessibility tree is tried first, because it does not depend on that
 /// menu:
 /// - a settable `AXValue` on a non-secure text role (native fields and web
-///   inputs exposed as `AXTextField` / `AXTextArea`) is replaced with `""`;
+///   inputs exposed as `AXTextField`) is replaced with `""`;
+/// - a web text area is never written: it may be a contenteditable element,
+///   which gets no `input` event from an AX write, so the page would keep the
+///   old text in its own state while the field reads empty;
 /// - a secure field is never written through `AXValue` (that attribute is the
 ///   password, and it is often unsettable or a lie);
 /// - a non-text role such as `AXWebArea` is never written (that can blank the
@@ -130,12 +139,17 @@ pub fn type_text(text: &str) -> Result<(), CoreError> {
 /// Anything AX cannot confirm falls through to [`clear_plan`]: Cmd+A for
 /// editors that handle that key themselves, then the text-system bindings
 /// (Cmd+Up/Left, Shift+Cmd+Down/Right) which NSTextField, NSTextView,
-/// NSSecureTextField and web inputs honor without a menu, then Delete.
+/// NSSecureTextField and web inputs honor without a menu, then, after
+/// [`SELECT_ALL_SETTLE`], Delete.
 pub fn clear_focused_field() -> Result<(), CoreError> {
     if clear_focused_via_ax() {
         return Ok(());
     }
-    post_keys(&clear_plan(held()))
+    let plan = clear_plan(held());
+    let (select_all, delete) = split_before_delete(&plan);
+    post_keys(select_all)?;
+    std::thread::sleep(SELECT_ALL_SETTLE);
+    post_keys(delete)
 }
 
 pub fn press_key(vk: VIRTUAL_KEY) -> Result<(), CoreError> {
@@ -246,6 +260,7 @@ struct FocusedText<'a> {
     selected_text_settable: bool,
     value: Option<&'a str>,
     char_count: Option<i64>,
+    web_text_area: bool,
 }
 
 fn is_secure_text(role: &str, subrole: Option<&str>) -> bool {
@@ -276,6 +291,10 @@ fn focused_clear_plan(f: &FocusedText<'_>) -> FocusedClear {
     // A reported length of 0 is empty, unless a readable value contradicts it.
     if f.char_count == Some(0) && f.value.unwrap_or("").is_empty() {
         return FocusedClear::AlreadyEmpty;
+    }
+    if f.web_text_area {
+        // Only real keys tell a contenteditable's page that its text is gone.
+        return FocusedClear::Keystrokes;
     }
     if !secure && f.value_settable {
         return FocusedClear::SetValue;
@@ -321,6 +340,7 @@ fn clear_focused_via_ax() -> bool {
         selected_text_settable: el.is_settable("AXSelectedText"),
         value: value.as_deref(),
         char_count,
+        web_text_area: el.is_web_text_area(),
     };
     match focused_clear_plan(&facts) {
         FocusedClear::AlreadyEmpty => true,
@@ -381,6 +401,12 @@ fn clear_plan(held: CGEventFlags) -> Vec<KeyStep> {
     tap_chord(&mut steps, held, select, &[KEY_DOWN, KEY_RIGHT]);
     tap_chord(&mut steps, held, CGEventFlags::empty(), &[KEY_DELETE]);
     steps
+}
+
+/// [`clear_plan`] cut where the pause goes: the select-all keys, then Delete
+/// down and up, its last two steps.
+fn split_before_delete(plan: &[KeyStep]) -> (&[KeyStep], &[KeyStep]) {
+    plan.split_at(plan.len() - 2)
 }
 
 /// What `type_text` sends for each part of `text`.
@@ -492,6 +518,17 @@ mod tests {
     }
 
     #[test]
+    fn clearing_a_field_posts_the_selection_and_delete_apart() {
+        // The pause goes between the two, with every modifier already let go of:
+        // Delete down and up are the last two steps, and nothing before them is Delete.
+        let plan = clear_plan(CGEventFlags::empty());
+        let (select_all, delete) = split_before_delete(&plan);
+        assert_eq!(delete.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), [(KEY_DELETE, true), (KEY_DELETE, false)]);
+        assert!(select_all.iter().all(|s| s.0 != KEY_DELETE));
+        assert!(select_all.last().unwrap().2.is_empty(), "no modifier is left down across the pause");
+    }
+
+    #[test]
     fn clearing_a_field_selects_without_an_edit_menu_then_deletes() {
         let none = CGEventFlags::empty();
         let cmd = CGEventFlags::CGEventFlagCommand;
@@ -562,12 +599,12 @@ mod tests {
         value: Option<&'a str>,
         char_count: Option<i64>,
     ) -> FocusedText<'a> {
-        FocusedText { role, subrole, value_settable, selected_text_settable, value, char_count }
+        FocusedText { role, subrole, value_settable, selected_text_settable, value, char_count, web_text_area: false }
     }
 
     #[test]
     fn ax_clear_writes_native_and_web_text_fields_and_not_secure_or_pages() {
-        // Native NSTextField and a web <input>/<textarea> exposed as text.
+        // Native NSTextField and NSTextView, and a web <input>.
         assert_eq!(
             focused_clear_plan(&facts("AXTextField", None, true, true, Some("INV-1"), Some(5))),
             FocusedClear::SetValue
@@ -609,13 +646,22 @@ mod tests {
             focused_clear_plan(&facts("AXButton", None, true, false, Some("Approve"), None)),
             FocusedClear::Keystrokes
         );
-        // Web field whose value is not settable but whose selection is.
+        // Text area whose value is not settable but whose selection is.
         assert_eq!(
             focused_clear_plan(&facts("AXTextArea", None, false, true, Some("draft"), None)),
             FocusedClear::SelectAll { chars: ax_range_len("draft") }
         );
         assert_eq!(ax_range_len("é"), 1);
         assert_eq!(ax_range_len("😀"), 2, "AX ranges count UTF-16 units");
+    }
+
+    #[test]
+    fn a_web_text_area_is_cleared_with_keys_so_its_page_hears_of_it() {
+        let web = |value, count| FocusedText { web_text_area: true, ..facts("AXTextArea", None, true, true, Some(value), count) };
+        assert_eq!(focused_clear_plan(&web("draft", Some(5))), FocusedClear::Keystrokes);
+        assert_eq!(focused_clear_plan(&web("draft", None)), FocusedClear::Keystrokes);
+        // Nothing to tell the page when there is nothing to clear.
+        assert_eq!(focused_clear_plan(&web("", Some(0))), FocusedClear::AlreadyEmpty);
     }
 
     #[test]
