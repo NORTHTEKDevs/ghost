@@ -130,26 +130,9 @@ impl UiaElement {
         is_secure_subrole(self.ax.as_ref().and_then(|ax| ax.string_attr("AXSubrole")).as_deref())
     }
 
-    /// True for a text area inside a web page (an `AXTextArea` under an
-    /// `AXWebArea`). Chrome gives a `<textarea>` and a contenteditable element
-    /// the same role, subrole and attributes, so this cannot tell them apart.
-    /// An `AXValue` write reaches the DOM of both, but only the `<textarea>`
-    /// tells the page's JavaScript with an `input` event.
+    /// True for a text area inside a web page; see [`super::ax::Ax::is_web_text_area`].
     pub fn is_web_text_area(&self) -> bool {
-        let Some(ax) = &self.ax else { return false };
-        if ax.string_attr("AXRole").as_deref() != Some("AXTextArea") {
-            return false;
-        }
-        let mut up = ax.element_attr("AXParent");
-        // A page's element tree is far shallower than this; the bound stops a cycle.
-        for _ in 0..64 {
-            let Some(parent) = up else { return false };
-            if parent.string_attr("AXRole").as_deref() == Some("AXWebArea") {
-                return true;
-            }
-            up = parent.element_attr("AXParent");
-        }
-        false
+        self.ax.as_ref().is_some_and(|ax| ax.is_web_text_area())
     }
 
     pub fn bounding_rect(&self) -> Option<BoundingRect> {

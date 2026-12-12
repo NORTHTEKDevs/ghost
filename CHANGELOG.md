@@ -37,7 +37,9 @@ change behaviour.
   that is safe: a settable `AXValue` on a non-secure text field, or a
   selection range — and the key fallback selects with the text-system bindings
   (Cmd+Up/Left, Shift+Cmd+Down/Right) as well as Cmd+A. Secure fields are
-  never written through `AXValue`. A web area is not either.
+  never written through `AXValue`. A web area is not either, nor is a web text
+  area: it may be a contenteditable element, whose page would not hear of the
+  write, so it is cleared with the keys.
 - **Repeated identical element misses tell the caller to stop.** After two
   consecutive `Element not found` results for the same selector in a session,
   the error and `suggested_action` say to take a screenshot (`ghost_screenshot`)
