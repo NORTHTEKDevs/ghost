@@ -129,8 +129,9 @@ const SELECT_ALL_SETTLE: std::time::Duration = std::time::Duration::from_millis(
 /// - a web text area is never written: it may be a contenteditable element,
 ///   which gets no `input` event from an AX write, so the page would keep the
 ///   old text in its own state while the field reads empty;
-/// - a secure field is never written through `AXValue` (that attribute is the
-///   password, and it is often unsettable or a lie);
+/// - a secure field is never written through `AXValue` (that attribute is
+///   bullets while the field holds text, or `""` when it is empty, and it is
+///   not a value we may set);
 /// - a non-text role such as `AXWebArea` is never written (that can blank the
 ///   page);
 /// - when the value is not settable but the selection is, the whole range is
@@ -251,8 +252,8 @@ enum FocusedClear {
     Keystrokes,
 }
 
-/// Facts read off `AXFocusedUIElement`. `value` is omitted for secure fields
-/// so a password is never copied into the plan.
+/// Facts read off `AXFocusedUIElement`. For a secure field `value` is the
+/// `AXValue` macOS returns (bullets, or `""` when empty), never the password.
 struct FocusedText<'a> {
     role: &'a str,
     subrole: Option<&'a str>,
@@ -284,8 +285,13 @@ fn focused_clear_plan(f: &FocusedText<'_>) -> FocusedClear {
         return FocusedClear::Keystrokes;
     }
     let secure = is_secure_text(f.role, f.subrole);
-    // An empty AXValue on a secure field means "not readable", not "empty".
+    // A plain field that reads "" is empty even when it also reports a count:
+    // the string is the text. A secure field is not: bullets are a holding
+    // field, and a non-zero AXNumberOfCharacters overrides an empty string.
     if !secure && f.value == Some("") {
+        return FocusedClear::AlreadyEmpty;
+    }
+    if secure && clear_confirmed(f.char_count, f.value) {
         return FocusedClear::AlreadyEmpty;
     }
     // A reported length of 0 is empty, unless a readable value contradicts it.
@@ -310,18 +316,16 @@ fn focused_clear_plan(f: &FocusedText<'_>) -> FocusedClear {
 
 /// True when a write we already issued is visibly empty.
 ///
-/// A secure field is confirmed only by `AXNumberOfCharacters == 0`: its
-/// `AXValue` is often `""` while it still holds text. A non-secure field
-/// whose value cannot be read back is not treated as cleared, so the
-/// keystroke fallback still runs.
-fn clear_confirmed(secure: bool, char_count: Option<i64>, value: Option<&str>) -> bool {
-    if let Some(0) = char_count {
-        return value.unwrap_or("").is_empty();
+/// `AXNumberOfCharacters` wins when the field reports it: 0 is empty unless a
+/// non-empty value contradicts it, and any other count is not empty. With no
+/// count, `AXValue == ""` is empty. That includes an `NSSecureTextField`: a
+/// holding one reads as bullets, so `""` is not a hidden password. A missing
+/// value with no count is not proof, and the keystroke fallback still runs.
+fn clear_confirmed(char_count: Option<i64>, value: Option<&str>) -> bool {
+    match crate::uia::element::ax_reported_len(char_count, value) {
+        Some(0) => value.unwrap_or("").is_empty(),
+        _ => false,
     }
-    if char_count.is_some() || secure {
-        return false;
-    }
-    matches!(value, Some(""))
 }
 
 fn clear_focused_via_ax() -> bool {
@@ -330,8 +334,9 @@ fn clear_focused_via_ax() -> bool {
     };
     let role = el.string_attr("AXRole").unwrap_or_default();
     let subrole = el.string_attr("AXSubrole");
-    let secure = is_secure_text(&role, subrole.as_deref());
-    let value = if secure { None } else { el.string_attr("AXValue") };
+    // Secure fields included: AXValue is bullets or "", not the password, and
+    // "" is what an empty NSSecureTextField reports when it has no count.
+    let value = el.string_attr("AXValue");
     let char_count = el.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok());
     let facts = FocusedText {
         role: role.as_str(),
@@ -346,7 +351,7 @@ fn clear_focused_via_ax() -> bool {
         FocusedClear::AlreadyEmpty => true,
         FocusedClear::SetValue => {
             el.set_string("AXValue", "").is_ok()
-                && clear_confirmed(false, read_char_count(&el), el.string_attr("AXValue").as_deref())
+                && clear_confirmed(read_char_count(&el), el.string_attr("AXValue").as_deref())
         }
         FocusedClear::SelectAll { chars } => {
             if el.set_cf_range("AXSelectedTextRange", 0, chars).is_err() {
@@ -355,7 +360,7 @@ fn clear_focused_via_ax() -> bool {
             if el.set_string("AXSelectedText", "").is_err() {
                 return false;
             }
-            clear_confirmed(secure, read_char_count(&el), el.string_attr("AXValue").as_deref())
+            clear_confirmed(read_char_count(&el), el.string_attr("AXValue").as_deref())
         }
         FocusedClear::Keystrokes => false,
     }
@@ -622,7 +627,8 @@ mod tests {
             focused_clear_plan(&facts("AXTextField", None, true, true, Some(""), Some(0))),
             FocusedClear::AlreadyEmpty
         );
-        // Secure: never AXValue (it is the password, and "" often means "hidden").
+        // Secure: never AXValue. Bullets mean it still holds text; "" with no
+        // count is empty (NSSecureTextField). A non-zero count still wins.
         assert_eq!(
             focused_clear_plan(&facts("AXTextField", Some("AXSecureTextField"), true, true, None, Some(6))),
             FocusedClear::SelectAll { chars: 6 }
@@ -631,6 +637,16 @@ mod tests {
             focused_clear_plan(&facts("AXSecureTextField", None, true, false, None, None)),
             FocusedClear::Keystrokes,
             "a secure field with no selection range falls through to the text-system keys"
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXSecureTextField", None, true, false, Some(""), None)),
+            FocusedClear::AlreadyEmpty,
+            "an empty NSSecureTextField reads AXValue \"\" and reports no character count"
+        );
+        assert_eq!(
+            focused_clear_plan(&facts("AXTextField", Some("AXSecureTextField"), false, false, Some("••••••"), None)),
+            FocusedClear::Keystrokes,
+            "bullets mean the secure field still holds text"
         );
         assert_eq!(
             focused_clear_plan(&facts("AXTextField", Some("AXSecureTextField"), false, false, Some(""), Some(4))),
@@ -666,19 +682,17 @@ mod tests {
 
     #[test]
     fn a_clear_is_confirmed_only_when_the_field_is_visibly_empty() {
-        assert!(clear_confirmed(false, Some(0), Some("")));
-        assert!(clear_confirmed(false, Some(0), None));
-        assert!(clear_confirmed(false, None, Some("")));
-        assert!(!clear_confirmed(false, None, None), "an unreadable value is not proof the field is empty");
-        assert!(!clear_confirmed(false, Some(3), Some("")));
-        assert!(!clear_confirmed(false, Some(0), Some("left")), "a leftover value contradicts a zero count");
-        assert!(!clear_confirmed(false, None, Some("left")));
-        // Secure fields report AXValue "" while they still hold the password.
-        assert!(!clear_confirmed(true, None, Some("")));
-        assert!(!clear_confirmed(true, None, None));
-        assert!(clear_confirmed(true, Some(0), Some("")));
-        assert!(clear_confirmed(true, Some(0), None));
-        assert!(!clear_confirmed(true, Some(6), None));
+        assert!(clear_confirmed(Some(0), Some("")));
+        assert!(clear_confirmed(Some(0), None));
+        // "" with no count is empty for a plain field and for NSSecureTextField.
+        assert!(clear_confirmed(None, Some("")), "an empty secure field reads AXValue \"\"");
+        assert!(!clear_confirmed(None, None), "an unreadable value is not proof the field is empty");
+        assert!(!clear_confirmed(Some(3), Some("")));
+        assert!(!clear_confirmed(Some(0), Some("left")), "a leftover value contradicts a zero count");
+        assert!(!clear_confirmed(None, Some("left")));
+        assert!(!clear_confirmed(None, Some("••••••")), "bullets are a holding secure field");
+        assert!(!clear_confirmed(Some(6), None));
+        assert!(!clear_confirmed(Some(4), Some("")), "a non-zero count overrides AXValue \"\"");
     }
 
     /// The events really carry the keycode, direction and flags of the plan.

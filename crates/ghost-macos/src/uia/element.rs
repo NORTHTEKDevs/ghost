@@ -40,6 +40,19 @@ pub fn is_secure_subrole(subrole: Option<&str>) -> bool {
     subrole == Some(SECURE_SUBROLE)
 }
 
+/// Character count from `AXNumberOfCharacters`, otherwise from `AXValue`.
+///
+/// An empty `AXValue` is zero characters. On an `NSSecureTextField` that is
+/// the empty field: a holding one reads as bullets (one per character), not
+/// as `""`. `None` only when both attributes are absent. A reported count
+/// wins over the string, so `AXValue == ""` with a non-zero count is not zero.
+pub fn ax_reported_len(char_count: Option<i64>, value: Option<&str>) -> Option<i64> {
+    if let Some(n) = char_count {
+        return Some(n);
+    }
+    value.map(|s| i64::try_from(s.chars().count()).unwrap_or(i64::MAX))
+}
+
 /// AX role (and subrole) to the UIA control-type id every engine shares.
 pub fn ax_role_to_id(role: &str, subrole: Option<&str>) -> u32 {
     match role {
@@ -124,8 +137,9 @@ impl UiaElement {
 
     /// True for a secure (password) text field. It keeps the `edit` role every
     /// text field has; macOS hides its value (`AXValue` reads one bullet per
-    /// character), so a caller that reads it back must not take the bullets
-    /// for the typed text.
+    /// character, or `""` when the field is empty; see [`ax_reported_len`]),
+    /// so a caller that reads it back must not take the bullets for the typed
+    /// text.
     pub fn is_secure(&self) -> bool {
         is_secure_subrole(self.ax.as_ref().and_then(|ax| ax.string_attr("AXSubrole")).as_deref())
     }
@@ -301,6 +315,17 @@ mod tests {
         }
         assert_eq!(role_id_to_name(ax_role_to_id("AXRadioButton", Some("AXTabButton"))), "radiobutton");
         assert_eq!(role_id_to_name(ax_role_to_id("AXUnheardOf", Some("AXTabButton"))), "tabitem");
+    }
+
+    #[test]
+    fn an_empty_secure_value_counts_as_zero_and_bullets_do_not() {
+        // NSSecureTextField: holding text reads as bullets; after a clear,
+        // AXValue is "" and AXNumberOfCharacters is absent.
+        assert_eq!(ax_reported_len(None, Some("")), Some(0));
+        assert_eq!(ax_reported_len(None, Some("••••••")), Some(6));
+        assert_eq!(ax_reported_len(Some(6), Some("")), Some(6), "a count overrides an empty string");
+        assert_eq!(ax_reported_len(Some(0), None), Some(0));
+        assert_eq!(ax_reported_len(None, None), None, "neither attribute is not the same as empty");
     }
 
     #[test]

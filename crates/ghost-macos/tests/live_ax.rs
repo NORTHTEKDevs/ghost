@@ -57,13 +57,21 @@ fn launch() -> App {
     // `App`'s Drop kills and reaps the child on every path, including a panic.
     let mut app = App { child: Command::new(bin).spawn().expect("launch InvoiceApp"), hwnd: 0 };
     let t0 = Instant::now();
+    let mut unexposed = None;
     loop {
         let ws = ghost_macos::uia::list_windows().unwrap_or_else(|e| panic!("cannot list windows: {e}"));
         if let Some(w) = ws.iter().find(|w| w.name == "Invoice Approval" && w.pid == app.child.id()) {
             app.hwnd = w.hwnd;
             return app;
         }
-        assert!(t0.elapsed() < Duration::from_secs(15), "InvoiceApp window never appeared");
+        if let Some(msg) = ghost_macos::uia::tree::unexposed_for_pid(&ws, app.child.id()) {
+            unexposed = Some(msg.to_string());
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "InvoiceApp window never appeared{}",
+            unexposed.as_deref().map(|m| format!("; {m}")).unwrap_or_default()
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -328,13 +336,11 @@ fn clear_focused_field_empties_a_secure_field() {
     assert_eq!(after, Some(0), "secure field was not cleared");
 }
 
-/// Length of a secure field without reading its text. `AXNumberOfCharacters`
-/// is the count; a bullet-string `AXValue` is only a fallback.
+/// Length of a secure field without reading its text. Same rule as
+/// [`ghost_macos::uia::element::ax_reported_len`]: a count wins, and an empty
+/// `AXValue` is zero because a holding `NSSecureTextField` reads as bullets.
 fn secure_len(el: &UiaElement) -> Option<i64> {
     let ax = el.ax()?;
-    if let Some(n) = ax.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok()) {
-        return Some(n);
-    }
-    // An empty AXValue is an empty field: a holding NSSecureTextField reads as bullets.
-    ax.string_attr("AXValue").map(|s| s.chars().count() as i64)
+    let count = ax.string_attr("AXNumberOfCharacters").and_then(|s| s.parse().ok());
+    ghost_macos::uia::element::ax_reported_len(count, ax.string_attr("AXValue").as_deref())
 }

@@ -75,12 +75,21 @@ impl Web {
         rt.block_on(tab.wait_for_selector("#t", 10000)).unwrap();
         let mut w = Web { rt, browser, tab, pid, profile, hwnd: 0 };
         let t0 = Instant::now();
+        let mut unexposed = None;
         loop {
-            if let Some(x) = list_windows().unwrap().iter().find(|x| x.pid == pid && x.name.contains("Ghost Fields")) {
+            let ws = list_windows().unwrap();
+            if let Some(x) = ws.iter().find(|x| x.pid == pid && x.name.contains("Ghost Fields")) {
                 w.hwnd = x.hwnd;
                 break;
             }
-            assert!(t0.elapsed() < Duration::from_secs(15), "Chrome's window never listed (pid {pid})");
+            if let Some(msg) = ghost_macos::uia::tree::unexposed_for_pid(&ws, pid) {
+                unexposed = Some(msg.to_string());
+            }
+            assert!(
+                t0.elapsed() < Duration::from_secs(15),
+                "Chrome's window never listed (pid {pid}){}",
+                unexposed.as_deref().map(|m| format!("; {m}")).unwrap_or_default()
+            );
             sleep(100);
         }
         w
