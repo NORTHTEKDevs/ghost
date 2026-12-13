@@ -9,6 +9,11 @@ change behaviour.
 
 ### Added
 
+- **macOS live tests for the two checks PR #56 left to do by hand.** Typing two
+  lines into a chat-style field must not press Enter, and a type whose target
+  swallows the write must leave the app in front untouched. Mark Kasdorf,
+  `pr56-mac-results` (`#[ignore]`d; needs Chrome, Accessibility, Screen
+  Recording and a desktop session).
 - **macOS: a first native slice.** `ghost-macos` finds elements through the
   Accessibility API (`AXUIElement`), acts with `AXPress` and `AXValue` writes,
   and captures the display through CoreGraphics, so `ghost-session`'s
@@ -30,6 +35,24 @@ change behaviour.
 
 ### Fixed
 
+- **macOS: an empty secure field is empty.** After a clear, `NSSecureTextField`
+  reads `AXValue ""` and no `AXNumberOfCharacters`. A holding field reads as
+  bullets, so `""` is zero characters, not "hidden". `clear_focused_field`
+  treats that as already empty, and the live length check uses the same rule
+  (`ax_reported_len`). Found by Mark Kasdorf on a real Mac (`main` `aff81c4`).
+- **`live_type_verify` finds `SecureApp.swift` from any crate.** The harness
+  resolved the source from `CARGO_MANIFEST_DIR`, which is `ghost-session` when
+  that crate's tests compile it, so `swiftc` was given a path that does not
+  exist. It now looks in this crate, the sibling `ghost-macos` crate, then up
+  to the workspace.
+- **macOS `list_windows` flags an on-screen window `AXWindows` did not expose.**
+  About 4 launches in 100, a new app's window is already on screen in
+  `CGWindowListCopyWindowInfo` while `AXWindows` returns success and an empty
+  array. Ghost re-reads `AXWindows`, then uses `AXMainWindow` or
+  `AXFocusedWindow` when those have the window. If Accessibility still exposes
+  nothing, the list includes a row for that pid (handle 0, name starting
+  `AXWindows returned 0;`) instead of pretending the app has no windows.
+  Reported by Mark Kasdorf.
 - **macOS `clear_focused_field` no longer depends on Edit > Select All.** Cmd+A
   is a menu key equivalent, so in an app with no such menu (the bundled
   InvoiceApp, some Electron apps, custom-drawn views) it did nothing and

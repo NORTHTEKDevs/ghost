@@ -12,6 +12,9 @@
 //! focused window; `Drop` kills only that pid.
 #![allow(dead_code)]
 
+#[path = "../../../ghost-session/tests/secure_app_path.rs"]
+mod secure_app_path;
+
 use ghost_macos::system::{foreground_window, window_pid};
 use ghost_macos::uia::element::UiaElement;
 use ghost_macos::uia::{list_windows, UiaTree};
@@ -111,7 +114,14 @@ fn build_app() -> std::path::PathBuf {
     if let Some(p) = std::env::var_os("GHOST_SECURE_APP").or_else(|| std::env::var_os("SECURE_APP")) {
         return p.into();
     }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testapp/SecureApp.swift");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = secure_app_path::secure_app_swift(manifest);
+    assert!(
+        src.is_file(),
+        "SecureApp.swift not found at {} (CARGO_MANIFEST_DIR is {})",
+        src.display(),
+        manifest.display()
+    );
     let out = std::env::temp_dir().join("ghost-macos-SecureApp");
     let st = Command::new("swiftc").arg("-O").arg(&src).arg("-o").arg(&out).status().expect("swiftc (Xcode) is required");
     assert!(st.success(), "swiftc failed");
@@ -131,13 +141,21 @@ pub fn launch(menu: bool, focus_secure: bool) -> App {
     // `App`'s Drop kills and reaps the child on every path, including a panic.
     let mut app = App { child, hwnd: 0, truth };
     let t0 = Instant::now();
+    let mut unexposed = None;
     loop {
         let ws = list_windows().unwrap_or_else(|e| panic!("cannot list windows: {e}"));
         if let Some(w) = ws.iter().find(|w| w.name == "Secure Test" && w.pid == app.pid()) {
             app.hwnd = w.hwnd;
             break;
         }
-        assert!(t0.elapsed() < Duration::from_secs(15), "SecureApp window never appeared");
+        if let Some(msg) = ghost_macos::uia::tree::unexposed_for_pid(&ws, app.pid()) {
+            unexposed = Some(msg.to_string());
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "SecureApp window never appeared{}",
+            unexposed.as_deref().map(|m| format!("; {m}")).unwrap_or_default()
+        );
         sleep(100);
     }
     let t1 = Instant::now();

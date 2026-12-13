@@ -349,8 +349,95 @@ pub fn resolve_window(h: isize) -> Option<Ax> {
     WINDOWS.lock().unwrap().get(h as usize - 1).cloned()
 }
 
-// App discovery: CGWindowList gives pid and layer without any permission; titles
-// and everything else come from AX and need the Accessibility grant.
+// App discovery: CGWindowList gives pid, layer and on-screen state without any
+// permission; titles and everything else come from AX and need the
+// Accessibility grant.
+//
+// A newly launched AppKit app can already own an on-screen window in
+// CGWindowListCopyWindowInfo while AXWindows still returns a successful empty
+// array. That used to make list_windows report nothing. We re-read AXWindows
+// a few times, then try AXMainWindow and AXFocusedWindow, and if the window
+// server still shows an on-screen window Accessibility did not expose, the
+// caller gets a diagnostic row instead of a silent empty list.
+
+/// One window the window server reports. Enough to cross-check AX; titles
+/// stay on the accessibility element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ServerWindow {
+    pub pid: i32,
+    pub layer: i64,
+    pub on_screen: bool,
+}
+
+/// Where an app's windows came from after `AXWindows` was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowSource {
+    /// `AXWindows` returned at least one window.
+    Listed,
+    /// `AXWindows` was empty; `AXMainWindow` or `AXFocusedWindow` had one.
+    Probed,
+    /// The window server has on-screen layer-0 windows and Accessibility exposed none.
+    Unexposed { on_screen: usize },
+    /// Accessibility and the window server agree there is nothing on screen.
+    Absent,
+}
+
+/// Extra `AXWindows` reads when the first came back empty while the window
+/// server already shows an on-screen window. Three pauses of 40 ms, only on
+/// that path.
+pub(crate) const AX_WINDOWS_RETRY_LIMIT: u32 = 3;
+pub(crate) const AX_WINDOWS_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(40);
+
+/// `AXWindows` came back empty, the window server shows `on_screen` layer-0
+/// windows, and we have not used up the retries.
+pub(crate) fn needs_ax_windows_retry(listed_len: usize, on_screen: usize, retries_done: u32) -> bool {
+    listed_len == 0 && on_screen > 0 && retries_done < AX_WINDOWS_RETRY_LIMIT
+}
+
+/// Decide what to tell the caller. A non-empty `AXWindows` wins. Otherwise a
+/// main or focused window is the list. Otherwise an on-screen window the
+/// server can see is [`WindowSource::Unexposed`], not "this app has no windows".
+pub(crate) fn window_source(listed_len: usize, probe_len: usize, on_screen: usize) -> WindowSource {
+    if listed_len > 0 {
+        WindowSource::Listed
+    } else if probe_len > 0 {
+        WindowSource::Probed
+    } else if on_screen > 0 {
+        WindowSource::Unexposed { on_screen }
+    } else {
+        WindowSource::Absent
+    }
+}
+
+/// On-screen, normal-layer windows `pid` owns. Menu-bar layers and off-screen
+/// windows do not count: those are not the window Mark saw on screen.
+pub(crate) fn on_screen_normal_count(windows: &[ServerWindow], pid: i32) -> usize {
+    windows.iter().filter(|w| w.pid == pid && w.layer == 0 && w.on_screen).count()
+}
+
+/// Pids that own at least one normal (layer 0) window, front-to-back.
+/// Off-screen layer-0 windows still count, matching the previous `gui_pids`.
+pub(crate) fn gui_pids_from(windows: &[ServerWindow]) -> Vec<i32> {
+    let mut pids = Vec::new();
+    for w in windows {
+        if w.layer == 0 && !pids.contains(&w.pid) {
+            pids.push(w.pid);
+        }
+    }
+    pids
+}
+
+/// `AXMainWindow`, then `AXFocusedWindow` if it is a different element.
+/// `same` is [`Ax::same`] in production and equality in tests.
+pub(crate) fn unique_probe<T>(main: Option<T>, focused: Option<T>, same: impl Fn(&T, &T) -> bool) -> Vec<T> {
+    match (main, focused) {
+        (Some(m), Some(f)) if same(&m, &f) => vec![m],
+        (Some(m), Some(f)) => vec![m, f],
+        (Some(m), None) => vec![m],
+        (None, Some(f)) => vec![f],
+        (None, None) => Vec::new(),
+    }
+}
 
 /// `d[key]` as an integer, `None` if absent or not a CFNumber.
 fn dict_i64(d: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<i64> {
@@ -362,8 +449,21 @@ fn dict_i64(d: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<i64> {
     unsafe { CFNumber::wrap_under_get_rule(v.as_CFTypeRef() as _) }.to_i64()
 }
 
-/// Pids that own at least one normal (layer 0) window, front-to-back.
-pub fn gui_pids() -> Vec<i32> {
+/// `d[key]` as a boolean. Missing, or any other type, is false.
+fn dict_bool(d: &CFDictionary<CFString, CFType>, key: &CFString) -> bool {
+    let Some(v) = d.find(key) else { return false };
+    if v.type_of() == CFBoolean::type_id() {
+        // SAFETY: type id checked.
+        return unsafe { CFBoolean::wrap_under_get_rule(v.as_CFTypeRef() as _) }.into();
+    }
+    if v.type_of() == CFNumber::type_id() {
+        // SAFETY: type id checked.
+        return unsafe { CFNumber::wrap_under_get_rule(v.as_CFTypeRef() as _) }.to_i64() == Some(1);
+    }
+    false
+}
+
+fn server_windows() -> Vec<ServerWindow> {
     use core_graphics::window::{
         copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll,
     };
@@ -373,44 +473,117 @@ pub fn gui_pids() -> Vec<i32> {
     };
     let layer_key = CFString::new("kCGWindowLayer");
     let pid_key = CFString::new("kCGWindowOwnerPID");
-    let mut pids = Vec::new();
+    let on_screen_key = CFString::new("kCGWindowIsOnscreen");
+    let mut out = Vec::new();
     for item in list.iter() {
         // SAFETY: each element of the window-info array is a CFDictionary.
         let d: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
-        if let (Some(0), Some(p)) = (dict_i64(&d, &layer_key), dict_i64(&d, &pid_key)) {
-            let p = p as i32;
-            if !pids.contains(&p) {
-                pids.push(p);
-            }
-        }
+        let Some(pid) = dict_i64(&d, &pid_key) else { continue };
+        out.push(ServerWindow {
+            pid: pid as i32,
+            // A missing layer is not a normal window. gui_pids used to skip it.
+            layer: dict_i64(&d, &layer_key).unwrap_or(-1),
+            on_screen: dict_bool(&d, &on_screen_key),
+        });
     }
-    pids
+    out
 }
 
-/// Every AX window of every GUI app. An untrusted process gets
-/// `Err(kAXErrorAPIDisabled)` from the first app.
-pub fn all_windows() -> Result<Vec<Ax>, AXError> {
+/// Pids that own at least one normal (layer 0) window, front-to-back.
+pub fn gui_pids() -> Vec<i32> {
+    gui_pids_from(&server_windows())
+}
+
+fn read_listed(pid: i32) -> Result<Vec<Ax>, AXError> {
+    match Ax::app(pid) {
+        Some(app) => app.elements_attr("AXWindows"),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn should_reread(read: &Result<Vec<Ax>, AXError>, on_screen: usize, retries_done: u32) -> bool {
+    match read {
+        Ok(ws) => needs_ax_windows_retry(ws.len(), on_screen, retries_done),
+        Err(_) => false,
+    }
+}
+
+fn probe_windows(pid: i32) -> Vec<Ax> {
+    let Some(app) = Ax::app(pid) else { return Vec::new() };
+    unique_probe(app.element_attr("AXMainWindow"), app.element_attr("AXFocusedWindow"), Ax::same)
+}
+
+/// AX windows of every GUI app, plus pids whose on-screen windows AX did not
+/// expose. An untrusted process gets `Err(kAXErrorAPIDisabled)`.
+pub(crate) struct GatheredWindows {
+    pub windows: Vec<Ax>,
+    /// `(pid, on-screen layer-0 count)` for apps Accessibility answered with
+    /// an empty window list while the window server showed those windows.
+    pub unexposed: Vec<(i32, usize)>,
+}
+
+pub(crate) fn gather_windows() -> Result<GatheredWindows, AXError> {
     crate::permissions::prompt_for_accessibility();
-    let mut out = Vec::new();
+    let server = server_windows();
+    let mut listed = Vec::new();
+    for pid in gui_pids_from(&server) {
+        let read = read_listed(pid);
+        if matches!(&read, Err(e) if *e == AX_API_DISABLED) {
+            return Err(AX_API_DISABLED);
+        }
+        listed.push((pid, read));
+    }
+    let mut retries_done = 0u32;
+    while listed.iter().any(|(pid, read)| should_reread(read, on_screen_normal_count(&server, *pid), retries_done)) {
+        std::thread::sleep(AX_WINDOWS_RETRY_PAUSE);
+        for (pid, read) in listed.iter_mut() {
+            if !should_reread(read, on_screen_normal_count(&server, *pid), retries_done) {
+                continue;
+            }
+            let again = read_listed(*pid);
+            if matches!(&again, Err(e) if *e == AX_API_DISABLED) {
+                return Err(AX_API_DISABLED);
+            }
+            *read = again;
+        }
+        retries_done += 1;
+    }
+
+    let mut windows = Vec::new();
+    let mut unexposed = Vec::new();
     let mut first_err = None;
-    for pid in gui_pids() {
-        let Some(app) = Ax::app(pid) else { continue };
-        match app.elements_attr("AXWindows") {
-            Ok(ws) => out.extend(ws),
+    for (pid, read) in listed {
+        let on_screen = on_screen_normal_count(&server, pid);
+        match read {
             Err(e) => {
-                if e == AX_API_DISABLED {
-                    return Err(e);
-                }
                 first_err.get_or_insert(e);
+            }
+            Ok(ws) => {
+                let probe = if ws.is_empty() && on_screen > 0 { probe_windows(pid) } else { Vec::new() };
+                match window_source(ws.len(), probe.len(), on_screen) {
+                    WindowSource::Listed => windows.extend(ws),
+                    WindowSource::Probed => windows.extend(probe),
+                    WindowSource::Unexposed { on_screen } => unexposed.push((pid, on_screen)),
+                    WindowSource::Absent => {}
+                }
             }
         }
     }
-    if out.is_empty() {
+    if windows.is_empty() && unexposed.is_empty() {
         if let Some(e) = first_err {
             return Err(e);
         }
     }
-    Ok(out)
+    Ok(GatheredWindows { windows, unexposed })
+}
+
+/// Every AX window of every GUI app, including a main or focused window
+/// recovered when `AXWindows` was empty. An untrusted process gets
+/// `Err(kAXErrorAPIDisabled)` from the first app. Apps whose on-screen
+/// windows are still missing are omitted here; [`crate::uia::tree::list_windows`]
+/// reports them.
+pub fn all_windows() -> Result<Vec<Ax>, AXError> {
+    gather_windows().map(|g| g.windows)
 }
 
 /// The frontmost app's focused window, if any.
@@ -457,5 +630,62 @@ pub fn walk(root: &Ax, max_nodes: usize, mut visit: impl FnMut(&Ax, usize) -> bo
                 stack.push((k, depth + 1));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod window_list_tests {
+    use super::*;
+
+    fn sw(pid: i32, layer: i64, on_screen: bool) -> ServerWindow {
+        ServerWindow { pid, layer, on_screen }
+    }
+
+    #[test]
+    fn gui_pids_keep_layer_zero_in_front_to_back_order() {
+        let wins = [
+            sw(4, 25, true), // menu bar: not a gui pid
+            sw(7, 0, false), // off-screen still counts, as before
+            sw(7, 0, true),  // duplicate
+            sw(9, 0, true),
+            sw(3, -1, true), // missing layer stored as -1
+        ];
+        assert_eq!(gui_pids_from(&wins), vec![7, 9]);
+    }
+
+    #[test]
+    fn on_screen_normal_count_ignores_other_layers_pids_and_off_screen() {
+        let wins = [sw(7, 0, true), sw(7, 0, false), sw(7, 3, true), sw(8, 0, true)];
+        assert_eq!(on_screen_normal_count(&wins, 7), 1);
+        assert_eq!(on_screen_normal_count(&wins, 8), 1);
+        assert_eq!(on_screen_normal_count(&wins, 1), 0);
+    }
+
+    #[test]
+    fn retries_only_while_ax_is_empty_and_a_window_is_on_screen() {
+        assert!(needs_ax_windows_retry(0, 1, 0));
+        assert!(needs_ax_windows_retry(0, 1, AX_WINDOWS_RETRY_LIMIT - 1));
+        assert!(!needs_ax_windows_retry(0, 1, AX_WINDOWS_RETRY_LIMIT));
+        assert!(!needs_ax_windows_retry(2, 1, 0), "AXWindows already returned windows");
+        assert!(!needs_ax_windows_retry(0, 0, 0), "nothing on screen to wait for");
+    }
+
+    #[test]
+    fn an_empty_ax_list_is_unexposed_only_when_the_server_shows_a_window() {
+        assert_eq!(window_source(2, 0, 1), WindowSource::Listed);
+        assert_eq!(window_source(2, 1, 1), WindowSource::Listed, "a real AXWindows list wins over the probe");
+        assert_eq!(window_source(0, 1, 1), WindowSource::Probed);
+        assert_eq!(window_source(0, 0, 1), WindowSource::Unexposed { on_screen: 1 });
+        assert_eq!(window_source(0, 0, 0), WindowSource::Absent);
+    }
+
+    #[test]
+    fn the_probe_keeps_main_and_a_distinct_focused_window() {
+        let same = |a: &i32, b: &i32| a == b;
+        assert_eq!(unique_probe(Some(1), Some(1), same), vec![1]);
+        assert_eq!(unique_probe(Some(1), Some(2), same), vec![1, 2]);
+        assert_eq!(unique_probe(Some(1), None, same), vec![1]);
+        assert_eq!(unique_probe(None::<i32>, Some(2), same), vec![2]);
+        assert!(unique_probe(None::<i32>, None, same).is_empty());
     }
 }

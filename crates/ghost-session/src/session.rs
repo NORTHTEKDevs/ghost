@@ -478,8 +478,10 @@ fn reads_back_type(el: &crate::GhostElement) -> bool {
 }
 
 /// A secure field hides its value: AXValue reads one bullet per UTF-16 unit
-/// typed. The count is a weak signal, not a read-back, so a matching count is
-/// reported as `null` (not verified, not failed) and a wrong one as `false`.
+/// typed, or `""` when the field is empty (`NSSecureTextField` does not use
+/// `""` to mean "hidden"). The count is a weak signal, not a read-back, so a
+/// matching count is reported as `null` (not verified, not failed) and a
+/// wrong one as `false`.
 fn secure_typed_verdict(before: &str, after: &str, want: &str) -> (Option<bool>, String) {
     let (had, has, typed) = (before.chars().count(), after.chars().count(), want.encode_utf16().count());
     if typed == 0 {

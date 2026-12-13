@@ -1,9 +1,12 @@
 //! Element search and window management, over the macOS Accessibility API.
 //!
 //! Windows come from each GUI app's `AXWindows`, elements from a bounded
-//! pre-order walk of `AXChildren`. A process without the Accessibility grant
-//! gets the OS's own error (`kAXErrorAPIDisabled`, see [`super::ax::ax_error`]),
-//! not an empty result that would read as "searched, found nothing".
+//! pre-order walk of `AXChildren`. When `AXWindows` is empty but the window
+//! server shows an on-screen window, the list says so instead of pretending
+//! the app has none (see [`super::ax::gather_windows`]). A process without the
+//! Accessibility grant gets the OS's own error (`kAXErrorAPIDisabled`, see
+//! [`super::ax::ax_error`]), not an empty result that would read as "searched,
+//! found nothing".
 //! `UiaTree::new()` makes no AX call (it makes none on Windows either), so
 //! `GhostSession::new()` succeeds without the grant and `ghost_shell` and the
 //! CDP browser tools keep working.
@@ -363,14 +366,66 @@ fn window_info(w: &Ax, focused: Option<&Ax>) -> WindowInfo {
     }
 }
 
+/// Prefix of a [`list_windows`] row for an app whose window is on screen in
+/// `CGWindowListCopyWindowInfo` but which `AXWindows`, `AXMainWindow` and
+/// `AXFocusedWindow` did not expose. `hwnd` is 0: there is no element to drive.
+pub const UNEXPOSED_WINDOW_PREFIX: &str = "AXWindows returned 0;";
+
+/// The row [`list_windows`] adds for [`UNEXPOSED_WINDOW_PREFIX`].
+pub fn unexposed_window_name(pid: i32, on_screen: usize) -> String {
+    let noun = if on_screen == 1 { "window" } else { "windows" };
+    format!(
+        "{UNEXPOSED_WINDOW_PREFIX} pid {pid} has {on_screen} on-screen {noun} (CGWindowListCopyWindowInfo layer 0) that Accessibility did not expose"
+    )
+}
+
+/// The diagnostic row for `pid`, if this list is flagging an unexposed window.
+pub fn unexposed_for_pid(windows: &[WindowInfo], pid: u32) -> Option<&str> {
+    windows.iter().find(|w| w.pid == pid && w.name.starts_with(UNEXPOSED_WINDOW_PREFIX)).map(|w| w.name.as_str())
+}
+
+fn with_unexposed_windows(mut windows: Vec<WindowInfo>, unexposed: &[(i32, usize)]) -> Vec<WindowInfo> {
+    for &(pid, on_screen) in unexposed {
+        if pid <= 0 || on_screen == 0 {
+            continue;
+        }
+        windows.push(WindowInfo {
+            name: unexposed_window_name(pid, on_screen),
+            pid: pid as u32,
+            focused: false,
+            hwnd: 0,
+            state: "normal",
+        });
+    }
+    windows
+}
+
+/// Once per process per pid, so a caller that polls does not reprint the same
+/// gap on every pass. The row in the returned list is the flag that stays.
+fn warn_unexposed(unexposed: &[(i32, usize)]) {
+    let mut warned = UNEXPOSED_WARNED.lock().unwrap_or_else(|p| p.into_inner());
+    for &(pid, on_screen) in unexposed {
+        if pid <= 0 || on_screen == 0 || warned.contains(&pid) {
+            continue;
+        }
+        warned.push(pid);
+        eprintln!("ghost-macos: {}", unexposed_window_name(pid, on_screen));
+    }
+}
+
+static UNEXPOSED_WARNED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
 pub fn list_windows() -> Result<Vec<WindowInfo>, CoreError> {
     let focused = ax::focused_window().ok().flatten();
-    Ok(ax::all_windows()
-        .map_err(|e| ax::ax_error(e, "list windows (AXWindows)"))?
+    let gathered = ax::gather_windows().map_err(|e| ax::ax_error(e, "list windows (AXWindows)"))?;
+    warn_unexposed(&gathered.unexposed);
+    let windows = gathered
+        .windows
         .iter()
         .filter(|w| !title_of(w).is_empty())
         .map(|w| window_info(w, focused.as_ref()))
-        .collect())
+        .collect();
+    Ok(with_unexposed_windows(windows, &gathered.unexposed))
 }
 
 fn find_window(name: &str) -> Result<Ax, CoreError> {
@@ -554,6 +609,45 @@ mod tests {
         let hits = vec![("Approve all", "button"), ("Approve", "text")];
         assert_eq!(pick_by_name(hits, "Approve", label), Some(("Approve", "text")));
         assert_eq!(pick_by_name(Vec::<(&str, &str)>::new(), "x", label), None);
+    }
+
+    #[test]
+    fn an_on_screen_window_missing_from_ax_is_not_an_empty_list() {
+        let out = with_unexposed_windows(Vec::new(), &[(4242, 1)]);
+        assert_eq!(out.len(), 1, "list_windows must not pretend the app has zero windows");
+        assert_eq!(out[0].pid, 4242);
+        assert_eq!(out[0].hwnd, 0, "there is no AX element to drive");
+        assert!(!out[0].focused);
+        assert_eq!(out[0].state, "normal");
+        assert!(out[0].name.starts_with(UNEXPOSED_WINDOW_PREFIX));
+        assert!(out[0].name.contains("1 on-screen window"));
+        assert_eq!(unexposed_for_pid(&out, 4242), Some(out[0].name.as_str()));
+        assert_eq!(unexposed_for_pid(&out, 1), None);
+    }
+
+    #[test]
+    fn unexposed_rows_are_appended_after_windows_ax_did_return() {
+        let out = with_unexposed_windows(
+            vec![WindowInfo { name: "Notes".into(), pid: 7, focused: true, hwnd: 3, state: "normal" }],
+            &[(8, 2), (0, 4), (9, 0)],
+        );
+        assert_eq!(out.len(), 2, "pid 0 and a zero count are not rows");
+        assert_eq!(out[0].name, "Notes");
+        assert_eq!(out[0].hwnd, 3);
+        assert!(out[1].name.contains("2 on-screen windows"), "{}", out[1].name);
+        assert_eq!(out[1].pid, 8);
+        assert_eq!(out[1].hwnd, 0);
+    }
+
+    #[test]
+    fn no_unexposed_apps_leaves_the_list_unchanged() {
+        let out = with_unexposed_windows(
+            vec![WindowInfo { name: "Notes".into(), pid: 7, focused: false, hwnd: 3, state: "minimized" }],
+            &[],
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].state, "minimized");
+        assert!(unexposed_for_pid(&out, 7).is_none());
     }
 
     #[test]

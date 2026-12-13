@@ -25,10 +25,13 @@ function hook(id){
 // value back to the state. A value written without an input event is reverted within ~50 ms.
 const state = {v:''};
 setInterval(() => { const e = document.getElementById('rc'); if (e.value !== state.v) e.value = state.v; }, 50);
+// A plain Enter is "send" in a chat box: count those per field, before the field sees them.
+window.enters = {};
+document.addEventListener('keydown', (k) => { if (k.key === 'Enter' && !k.shiftKey) { const id = k.target.id || 'other'; enters[id] = (enters[id]||0) + 1; } }, true);
 function init(){ IDS.forEach(hook); }
 document.getElementById('fr').addEventListener('load', init);
 init();
 window.snap = (id) => { const e = el(id); return {dom: val(e), n: (seen[id]||{}).n||0, last: (seen[id]||{}).last, active: (id==='fi' ? document.getElementById('fr').contentDocument.activeElement===e : document.activeElement===e)}; };
-window.resetAll = () => { IDS.forEach(id => { const e = el(id); if('value' in e) e.value=''; else e.textContent=''; seen[id]={n:0,last:null,ch:0}; }); state.v=''; };
+window.resetAll = () => { IDS.forEach(id => { const e = el(id); if('value' in e) e.value=''; else e.textContent=''; seen[id]={n:0,last:null,ch:0}; }); state.v=''; window.enters={}; };
 </script>
 </body></html>
