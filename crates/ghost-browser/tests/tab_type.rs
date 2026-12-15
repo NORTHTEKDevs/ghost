@@ -37,10 +37,16 @@ struct Step {
     read: &'static str,
 }
 
+/// One headless browser at a time. Three starting at once on a loaded Windows
+/// CI runner missed the launch's single 5 s `/json/version` request (2 of 3 runs
+/// on 2026-12-15), so the tests in this file take turns.
+static ONE_BROWSER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// What each step read back, or `None` with no browser. `tag` keeps the
-/// profiles of tests that run at the same time apart.
+/// profiles of tests apart.
 async fn read_after_typing(tag: &str, page: &str, steps: &[Step]) -> Option<Vec<String>> {
     let exe = browser()?;
+    let _turn = ONE_BROWSER.lock().await;
     let profile = std::env::temp_dir().join(format!("ghost-tab-type-{tag}-{}", std::process::id()));
     let opts = LaunchOptions {
         mode: LaunchMode::Headless,
