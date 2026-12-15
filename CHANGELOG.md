@@ -35,6 +35,10 @@ change behaviour.
 
 ### Fixed
 
+- **macOS: paste and the address bar use Command.** The clipboard-paste
+  fallback sent Ctrl+V and `ghost_navigate_and_wait` sent Ctrl+L, which do nothing in
+  most Mac apps: a field could be cleared and then get no text, reported
+  `verified: false`. Both now send Cmd on macOS and Ctrl everywhere else.
 - **macOS: an empty secure field is empty.** After a clear, `NSSecureTextField`
   reads `AXValue ""` and no `AXNumberOfCharacters`. A holding field reads as
   bullets, so `""` is zero characters, not "hidden". `clear_focused_field`
@@ -58,7 +62,7 @@ change behaviour.
   InvoiceApp, some Electron apps, custom-drawn views) it did nothing and
   Delete removed one character. The focused field is cleared through AX when
   that is safe: a settable `AXValue` on a non-secure text field, or a
-  selection range — and the key fallback selects with the text-system bindings
+  selection range - and the key fallback selects with the text-system bindings
   (Cmd+Up/Left, Shift+Cmd+Down/Right) as well as Cmd+A. Secure fields are
   never written through `AXValue`. A web area is not either, nor is a web text
   area: it may be a contenteditable element, whose page would not hear of the
