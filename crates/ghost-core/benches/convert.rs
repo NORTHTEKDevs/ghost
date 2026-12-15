@@ -9,7 +9,8 @@
 
 #[cfg(windows)]
 mod windows_bench {
-    use criterion::{black_box, criterion_group, Criterion};
+    use criterion::{criterion_group, Criterion};
+    use std::hint::black_box;
     use ghost_core::capture::screen::{bgra_to_rgba, bgra_to_rgba_region};
 
     fn make_frame(w: usize, h: usize, pitch: usize) -> Vec<u8> {

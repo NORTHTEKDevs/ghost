@@ -4,7 +4,8 @@
 //! - jsonlogic eval (single op): < 1µs
 //! - intent compile (3 ops): < 50µs
 
-use criterion::{criterion_group, criterion_main, Criterion, black_box};
+use criterion::{criterion_group, criterion_main, Criterion};
+use std::hint::black_box;
 use ghost_intent::compiler::IntentCompiler;
 use ghost_intent::jsonlogic;
 use serde_json::{json, Value};
