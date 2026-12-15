@@ -522,6 +522,11 @@ async fn read_back_typed(el: crate::GhostElement, secure: bool, before: &str, wa
 /// Upper bound on the on-device WinRT OCR call (typical cost is 50-200ms).
 const OCR_TIMEOUT_MS: u64 = 3000;
 
+/// The modifier of the standard edit and browser shortcuts (paste, address
+/// bar): Command on macOS, where Ctrl+V and Ctrl+L do nothing in most apps,
+/// and Ctrl everywhere else.
+const SHORTCUT_MODIFIER: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
 /// Post-action verification polling schedule (ms between captures). Total worst
 /// case ~240ms for actions with no visible effect; fast path exits at first
 /// detected change (~40ms), so instant UI stays instant while async renders
@@ -1789,7 +1794,7 @@ impl GhostSession {
     }
 
     /// Enter `text` by pasting: save the current clipboard, set it to `text`,
-    /// send Ctrl+V, then restore the original clipboard. This is the reliable
+    /// send paste (Cmd+V on macOS, Ctrl+V elsewhere), then restore the original clipboard. This is the reliable
     /// path for rich-text web editors (Monaco, ProseMirror, Slate) that ignore
     /// both ValuePattern.SetValue and synthesized per-char keystrokes but DO
     /// honor a real paste. The clipboard is always restored: on error, and when
@@ -1806,7 +1811,7 @@ impl GhostSession {
             |prev| {
                 let _ = core_restore_clipboard(prev);
             },
-            self.hotkey(&["Ctrl"], "v"),
+            self.hotkey(&[SHORTCUT_MODIFIER], "v"),
         )
         .await
     }
@@ -2159,8 +2164,8 @@ impl GhostSession {
                 other => return Err(other),
             }
         }
-        // Ctrl+L focuses the address bar in Edge/Chrome/Firefox.
-        self.hotkey(&["Ctrl"], "l").await?;
+        // Ctrl+L (Cmd+L on macOS) focuses the address bar in Edge/Chrome/Firefox/Safari.
+        self.hotkey(&[SHORTCUT_MODIFIER], "l").await?;
         crate::engine::input::keyboard::type_text(url).map_err(GhostError::Core)?;
         self.press("Enter").await?;
         self.wait_for_idle(Some(window_name), 3, idle_timeout_ms).await
@@ -3768,6 +3773,24 @@ async fn wait_for_theft(
             return None;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(test)]
+mod shortcut_modifier_tests {
+    use super::SHORTCUT_MODIFIER;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_paste_and_address_bar_use_command() {
+        assert_eq!(SHORTCUT_MODIFIER, "Cmd");
+        assert_eq!(crate::engine::input::keyboard::name_to_vk(SHORTCUT_MODIFIER).map(|k| k.0), Some(0x37));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn other_platforms_paste_and_address_bar_use_ctrl() {
+        assert_eq!(SHORTCUT_MODIFIER, "Ctrl");
     }
 }
 
