@@ -12,7 +12,8 @@
 //!
 //! Run: `cargo bench -p ghost-ground`
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, black_box};
+use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use std::hint::black_box;
 use ghost_ground::{
     CoordNorm, Grounded, Target, Tier,
     engine::{GroundingEngine, LocateMode, TierResult, GroundingTier},
