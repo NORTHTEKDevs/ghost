@@ -149,9 +149,12 @@ class Recipes:
     def list(self) -> list[dict]:
         """What is saved, newest first, without the step arguments."""
         rows = [{"task": r.get("task", k), "steps": len(r.get("steps") or []), "replays": r.get("replays", 0),
-                 "saved": r.get("saved", 0), "seconds": r.get("seconds"), "general": bool(r.get("template"))}
-                for k, r in self.items.items() if isinstance(r, dict)]
-        return sorted(rows, key=lambda x: x["saved"], reverse=True)
+                 "saved": r.get("saved", 0), "seconds": r.get("seconds"), "general": bool(r.get("template")), "_i": i}
+                for i, (k, r) in enumerate(self.items.items()) if isinstance(r, dict)]
+        rows.sort(key=lambda x: (x["saved"], x["_i"]), reverse=True)  # later saves win ties (coarse clocks)
+        for r in rows:
+            del r["_i"]
+        return rows
 
     @_locked
     def forget_all(self) -> int:
