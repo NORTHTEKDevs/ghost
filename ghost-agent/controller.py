@@ -36,6 +36,44 @@ CHECK_TOOLS = {"ghost_assert", "ghost_wait", "ghost_tab_wait_for", "ghost_query"
 # Acting desktop verbs whose effect is read back as a UI delta after they run.
 WATCH_TOOLS = {"ghost_act", "ghost_key", "ghost_scroll", "ghost_drag", "ghost_run"}
 
+# Guide mode ("Show me"): Ghost teaches instead of doing. The model may only
+# look, wait for the human, check, and point. Nothing that changes the app runs.
+GUIDE_TOOLS = {
+    "ghost_see", "ghost_find", "ghost_snapshot", "ghost_screenshot", "ghost_query", "ghost_assert",
+    "ghost_wait", "ghost_session_state", "ghost_tab_text", "ghost_tab_describe", "ghost_tab_find",
+    "ghost_tab_wait_for", "ghost_tab_screenshot",
+}
+
+POINT_TOOL = {
+    "name": "point_at",
+    "description": (
+        "Show the human where something is: draws a ring around a control on their screen with a short "
+        "label, and shows the same step in the control panel. Give the window and the control's name "
+        "(and role if names repeat). Use it to teach, to confirm which control you mean before a risky "
+        "step, or when the human asks where something is. Labels are one short instruction, like "
+        "'Click Save'."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "window": {"type": "string"},
+            "name": {"type": "string", "description": "The control's accessible name"},
+            "role": {"type": "string"},
+            "label": {"type": "string", "description": "What to tell the human, under ten words"},
+        },
+        "required": ["name", "label"],
+    },
+}
+
+GUIDE_NOTE = """GUIDE MODE: the human wants to learn how to do this themselves. Do not operate the app; action tools are not available. Teach one step at a time:
+1. Find the control (ghost_see / ghost_find), then point_at it with a short instruction.
+2. Wait for the human to do it: ghost_wait for=value or for=element with a generous timeout_ms (60000), or look again with ghost_see.
+3. When the change shows up, move to the next step. If it does not, point again and say what to look for.
+Finish with checks that prove the human got the result, exactly as when you do the work yourself."""
+
+SPEEDS = ("fast", "careful")
+MODES = ("do", "guide")
+
 FINISH_TOOL = {
     "name": "finish",
     "description": (
@@ -157,6 +195,7 @@ class RoutedBrain:
     def __init__(self, fast: Brain, strong: Brain, boost_turns: int = 2):
         self.fast, self.strong, self.boost_turns = fast, strong, boost_turns
         self.boost = 0
+        self.careful = False  # "Careful" speed: the strong model takes every turn
 
     def new_task(self) -> None:
         self.boost = 1
@@ -165,7 +204,7 @@ class RoutedBrain:
         self.boost = max(self.boost, self.boost_turns)
 
     def turn(self, system, messages, tools, on_text, cancel):
-        brain = self.strong if self.boost > 0 else self.fast
+        brain = self.strong if (self.careful or self.boost > 0) else self.fast
         self.boost = max(0, self.boost - 1)
         return brain.turn(system, messages, tools, on_text, cancel)
 
@@ -260,7 +299,8 @@ class TaskOutcome:
 class Session:
     def __init__(self, ghost: GhostMCP, brain: Brain, console: Console, *, policy_mode: str = "ask",
                  toolset: str = "core", max_turns: int = 40, trace_path: str | None = None,
-                 allow_unverified: bool = False, watch: bool = True):
+                 allow_unverified: bool = False, watch: bool = True, overlay: Any = None,
+                 mode: str = "do", speed: str = "fast", instructions: str = ""):
         self.ghost = ghost
         self.brain = brain
         self.console = console
@@ -282,25 +322,72 @@ class Session:
         self.answers: queue.Queue[str | None] = queue.Queue()
         self.idle_lines: queue.Queue[str | None] = queue.Queue()
         self.trace = open(trace_path, "a", encoding="utf-8") if trace_path else None
+        self.overlay = overlay  # draws point_at rings on the real screen, when available
+        self.toolset = toolset
+        self.mode, self.speed, self.instructions = "do", "fast", ""
+        self._active_mode = "do"
 
         ann = {t["name"]: t.get("annotations", {}) for t in ghost.tools}
         self.policy = Policy(mode=policy_mode, annotations=ann)
+        self.configure(mode=mode, speed=speed, instructions=instructions)
         self.tools = self._model_tools(toolset)
-        self.system = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
+        self._build_system()
         threading.Thread(target=self._route_console, daemon=True).start()
 
     # -- setup -------------------------------------------------------------
+    def configure(self, *, mode: str | None = None, speed: str | None = None,
+                  instructions: str | None = None) -> dict:
+        """Change settings. They take effect at the start of the next task, never mid-task."""
+        if mode is not None:
+            if mode not in MODES:
+                raise ValueError(f"mode must be one of {MODES}")
+            self.mode = mode
+        if speed is not None:
+            if speed not in SPEEDS:
+                raise ValueError(f"speed must be one of {SPEEDS}")
+            self.speed = speed
+        if instructions is not None:
+            self.instructions = instructions.strip()[:4000]
+        out = self.settings()
+        self._log("settings", **out)
+        return out
+
+    def settings(self) -> dict:
+        return {"mode": self.mode, "speed": self.speed, "instructions": self.instructions}
+
+    def _build_system(self) -> None:
+        blocks = [{"type": "text", "text": SYSTEM_PROMPT}]
+        if self._active_mode == "guide":
+            blocks.append({"type": "text", "text": GUIDE_NOTE})
+        if self.instructions:
+            blocks.append({"type": "text", "text": "The human's standing instructions (follow them unless the task "
+                                                   "says otherwise):\n" + self.instructions})
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        self.system = blocks
+
+    def _apply_settings(self) -> None:
+        self._active_mode = self.mode
+        if hasattr(self.brain, "careful"):
+            self.brain.careful = self.speed == "careful"
+        self.tools = self._model_tools(self.toolset)
+        self._build_system()
+
     def _model_tools(self, toolset: str) -> list[dict]:
         tools = []
+        guide = self._active_mode == "guide"
         for t in self.ghost.tools:
             name = t["name"]
             if name in CONTROLLER_ONLY or (toolset == "core" and name not in CORE_TOOLS):
+                continue
+            if guide and name not in GUIDE_TOOLS:
                 continue
             tools.append({
                 "name": name,
                 "description": t.get("description", "")[:1024],
                 "input_schema": t.get("inputSchema", {"type": "object", "properties": {}}),
             })
+        if any(t["name"] == "ghost_find" for t in self.ghost.tools):
+            tools.append(POINT_TOOL)
         tools += [ASK_USER_TOOL, GIVE_UP_TOOL, dict(FINISH_TOOL)]
         tools[-1]["cache_control"] = {"type": "ephemeral"}  # cache every tool schema
         return tools
@@ -410,6 +497,11 @@ class Session:
         if self.stopped.is_set() or self.cancel.is_set():
             return {"type": "tool_result", "tool_use_id": uid, "is_error": True,
                     "content": [{"type": "text", "text": "skipped: the human interrupted before this ran"}]}
+        if self._active_mode == "guide" and name not in GUIDE_TOOLS:
+            self._log("tool", id=uid, name=name, args=args, ok=False, verified=None, ms=0,
+                      error="guide mode: Ghost only shows the way", changes=None)
+            return {"type": "tool_result", "tool_use_id": uid, "is_error": True, "content": [{"type": "text", "text":
+                    "refused: guide mode. Do not operate the app. point_at the control and let the human do it."}]}
         if not self._approve(name, args):
             why = "dry-run: not executed" if self.policy.mode == "dry-run" else "refused by the human"
             self.console.say(f"  [{name}] {why}\n")
@@ -440,6 +532,36 @@ class Session:
         elif r.verified is False:
             self._escalate(f"{name} did not verify")
         return self._tool_result_block(uid, r, keep_images=True)
+
+    def _point(self, use: dict) -> dict:
+        args, uid = use.get("input", {}) or {}, use["id"]
+        window = args.get("window") or self._last_window
+        label = str(args.get("label", ""))[:80]
+        find = {k: v for k, v in (("window", window), ("name", args.get("name")), ("role", args.get("role"))) if v}
+        self._log("tool_start", id=uid, name="point_at", args=args)
+        t0 = time.perf_counter()
+        try:
+            r = self.ghost.call("ghost_find", find, timeout=15)
+        except Exception as e:
+            r = ToolResult(name="ghost_find", ok=False, text=f"call failed: {e}")
+        rect = _rect(r.data) if r.ok else None
+        coords = r.data.get("coords", "screen") if isinstance(r.data, dict) else "screen"
+        drawn = False
+        if rect and self.overlay is not None and coords != "viewport":
+            try:
+                drawn = bool(self.overlay.show(rect, label))
+            except Exception:
+                drawn = False
+        ms = (time.perf_counter() - t0) * 1000
+        self._log("point", id=uid, window=window, name=args.get("name"), label=label, rect=rect, drawn=drawn)
+        self._log("tool", id=uid, name="point_at", args=args, ok=bool(rect), verified=None, ms=round(ms, 1),
+                  error=None if rect else (r.text[:300] or "control not found"), changes=None)
+        if not rect:
+            return {"type": "tool_result", "tool_use_id": uid, "is_error": True,
+                    "content": [{"type": "text", "text": f"could not find that control: {r.text[:500]}"}]}
+        where = "ring drawn on screen and shown in the panel" if drawn else "shown in the panel (no screen overlay here)"
+        return {"type": "tool_result", "tool_use_id": uid,
+                "content": [{"type": "text", "text": json.dumps({"ok": True, "rect": rect, "shown": where})}]}
 
     # -- live perception -----------------------------------------------------
     def _baseline(self, window: str | None) -> None:
@@ -525,6 +647,7 @@ class Session:
 
     def run_task(self, task: str) -> TaskOutcome:
         t_start = time.perf_counter()
+        self._apply_settings()
         self.cancel.clear()
         self.stopped.clear()
         self._seqs.clear()
@@ -541,7 +664,7 @@ class Session:
 
         messages: list[dict] = [{"role": "user", "content": [
             {"type": "text", "text": f"TASK: {task}\n\nCurrent desktop:\n{self._context_note()}"}]}]
-        self._log("task_start", task=task)
+        self._log("task_start", task=task, mode=self._active_mode, speed=self.speed)
         self.running.set()
         self._set_state("working")
         try:
@@ -598,6 +721,8 @@ class Session:
                     elif name == "ask_user":
                         ans = self.ask(f"\n[question] {use['input'].get('question', '')}\n> ", kind="question")
                         results.append({"type": "tool_result", "tool_use_id": use["id"], "content": ans or "(no answer)"})
+                    elif name == "point_at":
+                        results.append(self._point(use))
                     else:
                         results.append(self._run_tool(use))
                 if outcome:
@@ -614,6 +739,11 @@ class Session:
             return self._outcome("turn_limit", f"hit {self.max_turns} turns", self.max_turns, t_start)
         finally:
             self.running.clear()
+            if self.overlay is not None:
+                try:
+                    self.overlay.clear()
+                except Exception:
+                    pass
             if self.state != "stopped":
                 self._set_state("idle")
 
@@ -650,6 +780,20 @@ def _count(changes: dict | None) -> dict | None:
     if changes is None:
         return None
     return {k: len(v) for k, v in changes.items()}
+
+
+def _rect(d: Any) -> list[int] | None:
+    """[left, top, right, bottom] from a ghost_find result, or None."""
+    if not isinstance(d, dict):
+        return None
+    r = d.get("rect")
+    if isinstance(r, dict) and all(k in r for k in ("left", "top", "right", "bottom")):
+        out = [int(r["left"]), int(r["top"]), int(r["right"]), int(r["bottom"])]
+    elif isinstance(r, list) and len(r) == 4:
+        out = [int(v) for v in r]
+    else:
+        return None
+    return out if out[2] > out[0] and out[3] > out[1] else None
 
 
 def _skip(uid: str) -> dict:

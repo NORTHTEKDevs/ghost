@@ -9,6 +9,7 @@ pip install -r requirements.txt
 pip install faster-whisper         # optional: local push-to-talk
 export ANTHROPIC_API_KEY=...
 python agent.py --ui               # control panel: live feed, stop, approvals, voice
+python agent.py --ui --guide       # Show me: Ghost points at each control, you click
 python agent.py                    # same session in the terminal
 python agent.py --task "Approve INV-2041 in Invoice Editor"
 python agent.py --tasks tasks-example.json --approve auto
@@ -28,7 +29,34 @@ other origin are refused, and nothing loads from the network.
 - **Hold Space or the mic** to talk. Actions pause while you speak; your words
   are transcribed locally with faster-whisper (audio never leaves the machine)
   and land exactly like typed text, so speaking mid-task redirects it.
-- **Esc or Stop** halts Ghost at once, and declines any pending approval.
+- **Esc or Stop** halts Ghost at once, and declines any pending approval. On
+  Windows, **Esc twice in any app** does the same, so you never have to find
+  the panel first.
+- **Do it / Show me** under the input switches modes. **Careful** (next to it)
+  puts the strong model on every turn. The sliders button in the top bar holds
+  **custom instructions** added to every task. All three are saved in
+  `~/.ghost-agent/settings.json` and take effect from the next task.
+
+## Show me
+
+Show me (`--guide`) turns Ghost into a guide instead of a doer. The model only
+gets tools that look, wait and check, plus `point_at`, which finds a control
+with `ghost_find` and draws a ring and a short label around it on your screen.
+It points at one step, waits for you to do it (`ghost_wait` on the value or
+element that should change), then moves on. Any acting tool is refused before
+it reaches Ghost. The task still ends with checks against the app, so "You did
+it" means the app shows the result, not that the model thinks you clicked.
+
+<img src="docs/panel-guide.png" width="440" alt="Show me mode mid-task: the panel lists Showed you: Click Approve to approve INV-2041 with an On your screen badge, then Ghost waits while the user clicks. The composer shows the Do it and Show me switch and the Careful speed setting.">
+
+The on-screen ring is a click-through, always-on-top window drawn by the agent
+(`overlay.py`), on Windows only for now. Elsewhere, and for browser tabs, the
+step shows in the panel only and the badge says so. `--no-overlay` turns it
+off. The ring clears itself after nine seconds and when the task ends. The
+overlay only draws; it captures nothing.
+
+The model can also use `point_at` in normal mode, for example to show which
+control it means before a risky step.
 
 ## Speed
 
@@ -50,6 +78,7 @@ other origin are refused, and nothing loads from the network.
 | --- | --- |
 | Type a line and press Enter | The model turn in progress is dropped, remaining queued calls are skipped, and your line becomes the next instruction. |
 | Type `/stop` or press Ctrl+C | `ghost_stop` is sent at once, even while a call is in flight (ghost-mcp handles it on its reader thread). The task ends as `stopped`. |
+| Press Esc twice in any app (Windows) | Same as `/stop`. A low-level keyboard hook watches for Escape only; Escape keys Ghost injects itself are ignored. `--no-global-stop` turns it off. |
 | Press Ctrl+Alt+G | Ghost's own physical stop. Only you can lift it. |
 
 ## How it differs from the old loop
@@ -102,5 +131,8 @@ handshake, a stop landing during an in-flight call, verified and failed
 completion, the pushback on existence-only checks, approval, dry-run, steering
 mid-turn, hard stop, context pruning, change tracking, model routing, the
 control panel's HTTP surface (token, origin check, approvals, stop,
-push-to-talk, event stream) and the evaluation harness, including that a weak
+push-to-talk, event stream, settings), Show me mode (actions hidden and
+refused, pointing found and drawn, a missing control reported), Careful speed,
+custom instructions in the cached prompt, the double-Esc timing (injected and
+slow presses ignored), settings persistence, and the evaluation harness, including that a weak
 self-check cannot pass a task the app says is not done.

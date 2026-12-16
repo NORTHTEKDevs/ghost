@@ -6,7 +6,10 @@
 
 While a task runs, type a new instruction and press Enter to redirect the agent
 (the turn in progress is dropped), or type /stop (or press Ctrl+C) to halt
-Ghost at once. Ctrl+Alt+G is Ghost's own physical emergency stop.
+Ghost at once. On Windows, pressing Esc twice in any app also stops it, and
+Ctrl+Alt+G is Ghost's own physical emergency stop.
+
+  python agent.py --ui --guide             # Show me: Ghost points, you click
 
 A task is reported done only when the model's completion checks (ghost_assert,
 ghost_wait, ...) pass when run against the app. Every model turn and tool call
@@ -97,6 +100,13 @@ def main() -> int:
     p.add_argument("--port", type=int, default=0, help="Control panel port (default: random)")
     p.add_argument("--voice-model", default="base.en",
                    help="Local faster-whisper model for push-to-talk, or 'off' (default base.en)")
+    p.add_argument("--guide", action="store_true",
+                   help="Show me mode: Ghost points at each control and waits for you to do it")
+    p.add_argument("--speed", choices=["fast", "careful"],
+                   help="fast: quick model for routine turns; careful: the strong model takes every turn")
+    p.add_argument("--instructions", help="Standing instructions added to every task (saved for next time)")
+    p.add_argument("--no-overlay", action="store_true", help="Do not draw pointing rings on the screen")
+    p.add_argument("--no-global-stop", action="store_true", help="Do not install the system-wide double-Esc stop")
     p.add_argument("--no-watch", action="store_true", help="Do not attach UI changes to each action result")
     p.add_argument("--approve", choices=["ask", "auto", "dry-run"], default="ask",
                    help="ask (default): confirm shell, flows, network and window-close; auto: never ask; "
@@ -117,10 +127,27 @@ def main() -> int:
         brain = RoutedBrain(AnthropicBrain(args.fast_model), AnthropicBrain(args.model))
     else:
         brain = AnthropicBrain(args.model)
+    import settings as saved
+    from overlay import make_overlay
+
+    prefs = saved.load()
+    if args.guide:
+        prefs["mode"] = "guide"
+    if args.speed:
+        prefs["speed"] = args.speed
+    if args.instructions is not None:
+        prefs["instructions"] = args.instructions
+        saved.save(prefs)
+    overlay = None if args.no_overlay else make_overlay()
     console = Console()
     session = Session(ghost, brain, console, policy_mode="dry-run" if args.dry_run else args.approve,
                       toolset=args.toolset, max_turns=args.max_turns, trace_path=args.trace,
-                      allow_unverified=args.allow_unverified, watch=not args.no_watch)
+                      allow_unverified=args.allow_unverified, watch=not args.no_watch, overlay=overlay,
+                      mode=prefs["mode"], speed=prefs["speed"], instructions=prefs["instructions"])
+    if not args.no_global_stop:
+        from hotkey import start_global_stop
+
+        session.global_stop = start_global_stop(session)
     session.models = "mock" if args.mock else describe_models(args)
     panel = None
     if args.ui:
@@ -130,13 +157,15 @@ def main() -> int:
         transcriber = None
         if args.voice_model != "off" and voice.available():
             transcriber = voice.Transcriber(args.voice_model)
-        panel = Panel(session, port=args.port, transcriber=transcriber)
+        panel = Panel(session, port=args.port, transcriber=transcriber, persist=saved.save)
         panel.open()
         console.say(f"Control panel: {panel.url}\n" + ("" if transcriber else
                     "Voice is off (pip install faster-whisper to enable push-to-talk).\n"))
     info = ghost.server_info
     console.say(f"ghost-agent on {info.get('name', 'ghost')} {info.get('version', '')}, "
-                f"{len(session.tools)} tools, model {'mock' if args.mock else describe_models(args)}\n")
+                f"{len(session.tools)} tools, model {'mock' if args.mock else describe_models(args)}, "
+                f"mode {prefs['mode']}, speed {prefs['speed']}"
+                f"{', Esc Esc stops from anywhere' if getattr(session, 'global_stop', False) else ''}\n")
 
     failures = 0
     try:

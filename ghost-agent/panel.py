@@ -25,8 +25,9 @@ HTML = Path(__file__).with_name("panel.html")
 
 
 class Panel:
-    def __init__(self, session, host: str = "127.0.0.1", port: int = 0, transcriber=None):
+    def __init__(self, session, host: str = "127.0.0.1", port: int = 0, transcriber=None, persist=None):
         self.session = session
+        self.persist = persist  # called with the new settings so they survive a restart
         self.transcriber = transcriber
         self.token = secrets.token_urlsafe(18)
         self.recent: deque = deque(maxlen=600)
@@ -123,6 +124,18 @@ class Panel:
                     if text:
                         panel.session.console.lines.put(text)
                     return self._json(200, {"ok": True})
+                if path == "/settings":
+                    try:
+                        req = json.loads(body or b"{}")
+                        new = panel.session.configure(**{k: req[k] for k in ("mode", "speed", "instructions") if k in req})
+                    except (ValueError, TypeError) as e:
+                        return self._json(400, {"error": str(e)})
+                    if panel.persist:
+                        try:
+                            panel.persist(new)
+                        except OSError:
+                            pass
+                    return self._json(200, {**new, "applies": "next task" if panel.session.running.is_set() else "now"})
                 if path == "/stop":
                     panel.session.interrupt(hard=True)
                     return self._json(200, {"ok": True})
@@ -155,7 +168,9 @@ class Panel:
         s = self.session
         return {"state": s.state, "voice": self.transcriber is not None, "approve": s.policy.mode,
                 "tools": len(s.tools), "models": getattr(s, "models", ""),
-                "server": getattr(s.ghost, "server_info", {}).get("version", "")}
+                "server": getattr(s.ghost, "server_info", {}).get("version", ""), **s.settings(),
+                "overlay": s.overlay is not None, "global_stop": bool(getattr(s, "global_stop", False)),
+                "routed": hasattr(s.brain, "careful")}
 
     def _broadcast(self, kind: str, row: dict) -> None:
         row = {**row, "kind": kind}

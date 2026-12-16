@@ -42,7 +42,7 @@ ANN_OPEN = {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": Tru
 TOOLS = [
     ("ghost_see", ANN_RO), ("ghost_act", ANN_ACT), ("ghost_assert", ANN_RO), ("ghost_wait", ANN_ACT),
     ("ghost_screenshot", ANN_RO), ("ghost_window", ANN_ACT), ("ghost_session_state", ANN_RO),
-    ("ghost_shell", ANN_OPEN), ("ghost_stop", ANN_ACT), ("ghost_reset", ANN_ACT), ("ghost_stats", ANN_RO),
+    ("ghost_find", ANN_RO), ("ghost_shell", ANN_OPEN), ("ghost_stop", ANN_ACT), ("ghost_reset", ANN_ACT), ("ghost_stats", ANN_RO),
 ]
 
 
@@ -89,6 +89,10 @@ def call(name, a):
                 return text("stopped during wait", err=True)
             time.sleep(0.02)
         return text({"ok": True})
+    if name == "ghost_find":
+        if a.get("name") in ("Status", "Approve"):
+            return text({"ok": True, "name": a["name"], "rect": {"left": 100, "top": 200, "right": 180, "bottom": 230}})
+        return text(f"no element named {a.get('name')!r}", err=True)
     if name == "ghost_screenshot":
         return text({"jpeg_base64": "AAAA", "size_bytes": 3, "window": "Invoice Editor"})
     if name == "ghost_shell":

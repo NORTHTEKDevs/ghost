@@ -160,6 +160,35 @@
   .composer.voice { border-color: var(--text-3); }
   #wave { height: 26px; flex: 1; }
   #mic.live { background: var(--bad); color: #fff; }
+  .composer { grid-template-columns: 1fr; padding: 10px 10px 8px 18px; gap: 4px; }
+  .bar { display: flex; align-items: center; gap: 6px; margin-left: -8px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface-2); }
+  .seg button { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; transition: background .15s, color .15s; }
+  .seg button[aria-checked="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--line); }
+  .pill { height: 32px; padding: 0 10px; border-radius: 999px; font-size: 13px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .pill:hover { background: var(--surface); color: var(--text); }
+  .pill .chev { transform: rotate(90deg); }
+  .menu { position: absolute; bottom: 44px; left: 0; width: 250px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md);
+          box-shadow: var(--shadow); padding: 6px; z-index: 6; display: none; }
+  .menu.open { display: block; animation: rise .14s var(--ease); }
+  .menu button { width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--r-sm); display: grid; grid-template-columns: 1fr 16px; gap: 2px 8px; font-size: 14px; }
+  .menu button:hover { background: var(--surface); }
+  .menu button small { grid-column: 1; color: var(--text-3); font-size: 12px; }
+  .menu button svg { grid-row: 1 / span 2; grid-column: 2; align-self: center; visibility: hidden; }
+  .menu button[aria-checked="true"] svg { visibility: visible; }
+  .rel { position: relative; }
+  .pending-note { font-size: 12px; color: var(--text-3); margin-left: 4px; }
+  .pop.wide { width: 340px; }
+  .pop textarea { width: 100%; min-height: 120px; max-height: 260px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 8px 10px; font-size: 13.5px; background: var(--bg); }
+  .pop textarea:focus { border-color: var(--text-3); }
+  .pop p { margin: 0 0 10px; color: var(--text-2); }
+  .pop .row { justify-content: flex-end; align-items: center; margin-top: 10px; }
+  .pop .btn { height: 32px; font-size: 13px; padding: 0 14px; }
+  .composer textarea:focus-visible { box-shadow: none; }
+  .you .tag { display: flex; width: fit-content; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); margin-bottom: 3px; }
+  .step.point .ic { color: #0a84ff; }
+  .badge.info { color: #0a6fd6; background: color-mix(in srgb, #0a84ff 12%, transparent); }
+  @media (prefers-color-scheme: dark) { .badge.info { color: #6cb4ff; } .step.point .ic { color: #6cb4ff; } }
   .hint { max-width: 720px; margin: 8px auto 0; font-size: 12px; color: var(--text-3); text-align: center; }
   kbd { font: 11px var(--mono); padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; color: var(--text-2); background: var(--surface); }
   @media (max-width: 480px) { #feed { padding: 8px 14px 24px; } .dock { padding: 0 10px 10px; } .hint { display: none; } .empty h1 { font-size: 22px; } }
@@ -192,6 +221,10 @@
     <symbol id="i-spin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/></symbol>
     <symbol id="i-gauge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-5.5"/></g></symbol>
     <symbol id="i-q" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.5M12 17h.01"/></g></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.8v2.7M12 19.5v2.7M1.8 12h2.7M19.5 12h2.7"/></g></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17l9.5-10"/></g></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12l1-8Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></symbol>
   </defs>
 </svg>
 
@@ -199,6 +232,16 @@
   <div class="mark"><svg width="20" height="20" aria-hidden="true"><use href="#i-ghost"/></svg>Ghost</div>
   <div class="status" id="status" role="status"><i></i><span id="statusText">Connecting</span></div>
   <div class="spacer"></div>
+  <button class="iconbtn" id="setBtn" aria-label="Custom instructions" aria-expanded="false" aria-controls="sets" title="Custom instructions">
+    <svg width="18" height="18" aria-hidden="true"><use href="#i-sliders"/></svg>
+  </button>
+  <div class="pop wide" id="sets" role="dialog" aria-label="Custom instructions">
+    <h3>Custom instructions</h3>
+    <p>Added to every task. Saved on this computer only.</p>
+    <label for="instr" class="sr">Custom instructions</label>
+    <textarea id="instr" maxlength="4000" placeholder="For example: My invoices live in Invoice Editor. Never send email without asking. Keep replies short."></textarea>
+    <div class="row"><span class="pending-note" id="instrNote"></span><span class="spacer"></span><button class="btn primary" id="instrSave">Save</button></div>
+  </div>
   <button class="iconbtn" id="perfBtn" aria-label="Session details" aria-expanded="false" aria-controls="perf">
     <svg width="18" height="18" aria-hidden="true"><use href="#i-gauge"/></svg>
   </button>
@@ -233,7 +276,20 @@
       <textarea id="input" rows="1" placeholder="Tell Ghost what to do"></textarea>
       <div class="listening" aria-live="assertive"><canvas id="wave" aria-hidden="true"></canvas><span>Listening</span></div>
     </div>
-    <div class="actions">
+    <div class="bar">
+      <div class="seg" role="radiogroup" aria-label="Mode" id="modeSeg">
+        <button role="radio" aria-checked="true" data-mode="do" title="Ghost does the task">Do it</button>
+        <button role="radio" aria-checked="false" data-mode="guide" title="Ghost points at each step and you do it">Show me</button>
+      </div>
+      <div class="rel" id="speedWrap" hidden>
+        <button class="pill" id="speedBtn" aria-haspopup="true" aria-expanded="false"><svg width="14" height="14" aria-hidden="true"><use href="#i-bolt"/></svg><span id="speedLabel">Fast</span><svg width="12" height="12" class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="menu" id="speedMenu" role="menu">
+          <button role="menuitemradio" aria-checked="true" data-speed="fast">Fast<small>Quick model for routine steps, strong one to plan and recover</small><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button role="menuitemradio" aria-checked="false" data-speed="careful">Careful<small>Strong model on every step. Slower, fewer misses</small><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></button>
+        </div>
+      </div>
+      <span class="pending-note" id="nextNote"></span>
+      <span class="spacer"></span>
       <button class="round ghostbtn" id="mic" aria-label="Hold to talk" title="Hold to talk (Space)" hidden>
         <svg width="18" height="18" aria-hidden="true"><use href="#i-mic"/></svg>
       </button>
@@ -290,6 +346,7 @@ function describe(name, a = {}) {
   const w = a.window ? ` in ${a.window}` : "";
   const target = a.name || a.text || a.description || a.role || "an element";
   switch (name) {
+    case "point_at": return [a.label ? `Showed you: ${q(a.label, 60)}` : `Pointed at ${target}`, w, "target"];
     case "ghost_see": return [a.mode === "text" ? "Read the text" : a.mode === "delta" ? "Checked what changed" : "Looked at the controls", w, "eye"];
     case "ghost_snapshot": return ["Mapped the controls", w, "eye"];
     case "ghost_find": return [`Located ${target}`, w, "search"];
@@ -362,7 +419,7 @@ function setState(s) {
   sendBtn.replaceChildren(icon(busy && !input.value.trim() ? "stop" : "up", 18));
   sendBtn.setAttribute("aria-label", busy && !input.value.trim() ? "Stop" : busy ? "Redirect" : "Send");
   sendBtn.disabled = !busy && !input.value.trim();
-  input.placeholder = s === "working" ? "Redirect Ghost…" : s === "question" ? "Answer Ghost…" : s === "approval" ? "Allow or deny above" : "Tell Ghost what to do";
+  input.placeholder = s === "working" ? "Redirect Ghost…" : s === "question" ? "Answer Ghost…" : s === "approval" ? "Allow or deny above" : mode === "guide" ? "Ask Ghost to show you how" : "Tell Ghost what to do";
 }
 function renderPerf() {
   const v = stats.verified + stats.unverified;
@@ -373,17 +430,24 @@ function renderPerf() {
   const m = String(info.models || "–").split(" + ");
   const rows = m.length === 2 ? [["Fast model", m[0]], ["Strong model", m[1]]] : [["Model", m[0]]];
   rows.push(["Approvals", { ask: "Ask for risky steps", auto: "Never ask", "dry-run": "Dry run" }[info.approve] || "–"],
-    ["Ghost", info.server ? "v" + info.server : "connected"], ["Voice", info.voice ? "On, local" : "Off"]);
+    ["Ghost", info.server ? "v" + info.server : "connected"], ["Voice", info.voice ? "On, local" : "Off"],
+    ["Pointing", info.overlay ? "On screen" : "In this panel"], ["Stop", info.global_stop ? "Esc Esc in any app" : "Esc in this panel"]);
   $("perfInfo").replaceChildren(...rows.flatMap(([k, val]) => [h("span", null, k), h("b", null, String(val))]));
 }
 
 /* ---------- events ---------- */
 const on = {
-  hello(d) { info = d; setState(d.state); if (d.voice) { $("mic").hidden = false; } renderPerf(); },
+  hello(d) { info = d; setState(d.state); if (d.voice) { $("mic").hidden = false; } $("speedWrap").hidden = !d.routed; applySettings(d);
+    if (d.global_stop) $("hint").innerHTML = "<kbd>Enter</kbd> to send. While Ghost works, type to redirect it. Press <kbd>Esc</kbd> twice in any app to stop."; renderPerf(); },
+  settings(d) { applySettings(d); },
+  point(d) {
+    const s = steps.get(d.id); if (!s) return;
+    requestAnimationFrame(() => { if (d.rect) s._meta.prepend(h("span", { class: "badge info" }, icon("target", 12), d.drawn ? "On your screen" : "Panel only")); });
+  },
   state(d) { setState(d.state); },
   task_start(d) {
-    closeGroup(true); say = null; taskStart = performance.now(); taskSteps = 0; stats.tasks++;
-    add(h("div", { class: "you" }, d.task)); renderPerf();
+    closeGroup(true); say = null; taskStart = performance.now(); taskSteps = 0; stats.tasks++; taskMode = d.mode || "do";
+    add(h("div", { class: "you" }, d.mode === "guide" ? h("div", { class: "tag" }, icon("target", 12), "Show me") : null, d.task)); renderPerf();
   },
   text(d) {
     const g = ensureGroup();
@@ -399,13 +463,14 @@ const on = {
     const btn = h("button", { "aria-expanded": "false" }, h("span", { class: "ic" }, icon("spin", 15)),
                   h("span", { class: "what" }, what, where ? h("em", null, where) : null), meta);
     const detail = h("div", { class: "detail" }, h("pre", null, JSON.stringify({ tool: d.name, ...d.args }, null, 2)));
-    const s = h("div", { class: "step pending" }, btn, detail);
+    const s = h("div", { class: "step pending" + (d.name === "point_at" ? " point" : "") }, btn, detail);
     s._ic = ic; s._meta = meta; s._detail = detail; s._btn = btn;
     btn.onclick = () => { s.classList.toggle("open"); btn.setAttribute("aria-expanded", s.classList.contains("open")); };
     steps.set(d.id, s); add(s, g._list); bumpCount(); taskSteps++;
   },
   tool(d) {
     if (!steps.has(d.id)) on.tool_start(d);
+    if (d.name === "point_at" && d.ok) { const s = steps.get(d.id); s.classList.remove("pending"); s.querySelector(".ic").replaceChildren(icon("target", 15)); s._meta.append(ms(d.ms)); return; }
     const s = steps.get(d.id);
     s.classList.remove("pending");
     s.querySelector(".ic").replaceChildren(icon(d.ok ? s._ic : "alert", 15));
@@ -449,7 +514,7 @@ const on = {
     const ul = h("ul", null, (d.notes || []).map((n) => h("li", null, icon(/: PASS/.test(n) ? "check" : "x", 14), q(n.replace(/^ghost_/, ""), 200))));
     const n = (d.notes || []).length;
     add(h("div", { class: "result" },
-      h("div", { class: "verdict ok" }, icon("checkc", 16), "Done and checked in the app"),
+      h("div", { class: "verdict ok" }, icon("checkc", 16), taskMode === "guide" ? "You did it, checked in the app" : "Done and checked in the app"),
       d.summary ? h("div", { class: "body" }, d.summary) : null,
       n ? h("details", { class: "checks" }, h("summary", null, `${n} check${n === 1 ? "" : "s"} passed`, icon("chev", 12)), ul) : null));
     renderPerf();
@@ -477,6 +542,42 @@ function resolveAsk(text, ic) {
 }
 function answer(t) { api("/input", { text: t }); resolveAsk(t === "y" ? "Allowed" : "Denied", t === "y" ? "check" : "x"); }
 
+/* ---------- settings ---------- */
+let mode = "do", speed = "fast", taskMode = "do";
+function applySettings(d) {
+  if (d.mode) mode = d.mode; if (d.speed) speed = d.speed;
+  if (typeof d.instructions === "string" && document.activeElement !== $("instr")) $("instr").value = d.instructions;
+  for (const b of $("modeSeg").children) b.setAttribute("aria-checked", b.dataset.mode === mode);
+  for (const b of $("speedMenu").children) b.setAttribute("aria-checked", b.dataset.speed === speed);
+  $("speedLabel").textContent = speed === "careful" ? "Careful" : "Fast";
+  const e = $("empty");
+  if (e) {
+    e.querySelector("h1").textContent = mode === "guide" ? "What should Ghost show you?" : "What should Ghost do?";
+    e.querySelector("p").textContent = mode === "guide"
+      ? "Ghost points at each control on your screen and waits while you do it, then checks that you got the result."
+      : "It works your apps in the background, shows each step here, and calls a task done only after checking the result in the app.";
+  }
+  setState(state);
+}
+async function saveSettings(patch) {
+  const r = await api("/settings", patch); const j = await r.json().catch(() => ({}));
+  if (j.error) return add(h("div", { class: "sys" }, icon("alert", 13), j.error));
+  applySettings(j);
+  $("nextNote").textContent = j.applies === "next task" && ("mode" in patch || "speed" in patch) ? "Applies to the next task" : "";
+  return j;
+}
+$("modeSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && b.dataset.mode !== mode) saveSettings({ mode: b.dataset.mode }); });
+$("modeSeg").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault(); const next = mode === "do" ? "guide" : "do"; saveSettings({ mode: next }).then(() => $("modeSeg").querySelector(`[data-mode="${next}"]`).focus());
+});
+function toggleMenu(open) { const m = $("speedMenu"); open = open ?? !m.classList.contains("open"); m.classList.toggle("open", open); $("speedBtn").setAttribute("aria-expanded", open); }
+$("speedBtn").onclick = (e) => { e.stopPropagation(); toggleMenu(); };
+$("speedMenu").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { saveSettings({ speed: b.dataset.speed }); toggleMenu(false); } });
+function toggleSets(open) { const p = $("sets"); open = open ?? !p.classList.contains("open"); p.classList.toggle("open", open); $("setBtn").setAttribute("aria-expanded", open); if (open) { togglePerf(false); $("instr").focus(); } }
+$("setBtn").onclick = (e) => { e.stopPropagation(); toggleSets(); };
+$("instrSave").onclick = async () => { const j = await saveSettings({ instructions: $("instr").value }); if (j && !j.error) { $("instrNote").textContent = "Saved"; setTimeout(() => { $("instrNote").textContent = ""; toggleSets(false); }, 700); } };
+
 function connect() {
   const es = new EventSource("/events?t=" + encodeURIComponent(T));
   for (const k of Object.keys(on)) es.addEventListener(k, (e) => on[k](JSON.parse(e.data)));
@@ -497,13 +598,22 @@ input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey 
 sendBtn.onclick = send;
 $("chips").addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) { input.value = c.dataset.p; autosize(); input.focus(); } });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if ($("perf").classList.contains("open")) return togglePerf(false); e.preventDefault(); api("/stop"); }
-  if (e.code === "Space" && !e.repeat && document.activeElement !== input && !$("mic").hidden) { e.preventDefault(); talk(true); }
+  if (e.key === "Escape") {
+    if ($("perf").classList.contains("open")) return togglePerf(false);
+    if ($("sets").classList.contains("open")) return toggleSets(false);
+    if ($("speedMenu").classList.contains("open")) return toggleMenu(false);
+    e.preventDefault(); api("/stop");
+  }
+  if (e.code === "Space" && !e.repeat && document.activeElement !== input && document.activeElement !== $("instr") && !$("mic").hidden) { e.preventDefault(); talk(true); }
 });
-document.addEventListener("keyup", (e) => { if (e.code === "Space" && document.activeElement !== input) talk(false); });
+document.addEventListener("keyup", (e) => { if (e.code === "Space" && document.activeElement !== input && document.activeElement !== $("instr")) talk(false); });
 function togglePerf(open) { const p = $("perf"); open = open ?? !p.classList.contains("open"); p.classList.toggle("open", open); $("perfBtn").setAttribute("aria-expanded", open); }
-$("perfBtn").onclick = (e) => { e.stopPropagation(); togglePerf(); };
-document.addEventListener("click", (e) => { if (!e.target.closest("#perf")) togglePerf(false); });
+$("perfBtn").onclick = (e) => { e.stopPropagation(); toggleSets(false); togglePerf(); };
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#perf")) togglePerf(false);
+  if (!e.target.closest("#sets")) toggleSets(false);
+  if (!e.target.closest("#speedWrap")) toggleMenu(false);
+});
 
 /* ---------- push-to-talk with a live waveform ---------- */
 let rec = null, chunks = [], raf = 0, actx = null;
