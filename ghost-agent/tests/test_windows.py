@@ -44,7 +44,7 @@ def test_global_stop_installs_and_ignores_injected_escape():
     from hotkey import start_global_stop
 
     s = FakeSession()
-    assert start_global_stop(s) is True
+    assert start_global_stop(s) is True, f"hook not installed, error {start_global_stop.last_error}"
     _send_esc(2)  # synthetic keys carry LLKHF_INJECTED, like the ones Ghost sends
     time.sleep(0.5)
     assert s.stops == 0

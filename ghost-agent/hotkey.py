@@ -50,6 +50,7 @@ def start_global_stop(session) -> bool:
     tap = DoubleTap(fire)
     ready = threading.Event()
     ok = [False]
+    err = [0]
 
     def run():
         import ctypes
@@ -66,6 +67,10 @@ def start_global_stop(session) -> bool:
         PROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
         user32.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
         user32.CallNextHookEx.restype = LRESULT
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE  # 64-bit handle; the default int would truncate it
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, PROC, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = wintypes.HHOOK
 
         @PROC
         def hook(code, wparam, lparam):
@@ -77,6 +82,8 @@ def start_global_stop(session) -> bool:
 
         h = user32.SetWindowsHookExW(WH_KEYBOARD_LL, hook, kernel32.GetModuleHandleW(None), 0)
         ok[0] = bool(h)
+        if not h:
+            err[0] = ctypes.get_last_error() or kernel32.GetLastError()
         ready.set()
         if not h:
             return
@@ -87,4 +94,5 @@ def start_global_stop(session) -> bool:
 
     threading.Thread(target=run, name="ghost-global-stop", daemon=True).start()
     ready.wait(3)
+    start_global_stop.last_error = err[0]
     return ok[0]

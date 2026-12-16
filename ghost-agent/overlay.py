@@ -25,7 +25,8 @@ class TkOverlay:
         self._q: queue.Queue = queue.Queue()
         self._ready = threading.Event()
         self.ok = False
-        threading.Thread(target=self._run, name="ghost-overlay", daemon=True).start()
+        self._thread = threading.Thread(target=self._run, name="ghost-overlay", daemon=True)
+        self._thread.start()
         self._ready.wait(5)
 
     # -- public, thread-safe -------------------------------------------------
@@ -42,6 +43,7 @@ class TkOverlay:
     def close(self) -> None:
         if self.ok:
             self._q.put(("quit",))
+            self._thread.join(3)
 
     # -- Tk thread --------------------------------------------------------------
     def _run(self) -> None:
@@ -123,6 +125,12 @@ class TkOverlay:
 
         root.after(40, pump)
         root.mainloop()
+        # Drop every Tk object on this thread; freeing them from another thread aborts Tcl.
+        timer[0] = None
+        c = root = None
+        import gc
+
+        gc.collect()
 
 
 def make_overlay():

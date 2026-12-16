@@ -29,4 +29,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest
-      - run: python -m pytest -q ghost-agent/tests
+      - run: python -m pytest -q -rA ghost-agent/tests --ignore=ghost-agent/tests/test_windows.py
+      - run: python -m pytest -v -rA ghost-agent/tests/test_windows.py
