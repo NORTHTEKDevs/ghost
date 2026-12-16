@@ -51,3 +51,44 @@ jobs:
           path: ${{ runner.temp }}/ghost-ring.png
           if-no-files-found: ignore
           retention-days: 7
+
+  # The jobs above use a stand-in server. These build the real ghost-mcp and
+  # run the agent against it, with a scripted model and no API key.
+  real-server-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install accessibility + display stack
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends at-spi2-core dbus-x11 xvfb
+      - run: cargo build -p ghost-mcp
+      - name: Agent against real ghost-mcp
+        env:
+          GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
+          XDG_SESSION_TYPE: x11
+        run: dbus-run-session -- xvfb-run -a python ghost-agent/tests/smoke_real_ghost.py
+
+  real-server-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo build -p ghost-mcp
+      - name: Agent against real ghost-mcp
+        env:
+          GHOST_MCP: ${{ github.workspace }}\target\debug\ghost-mcp.exe
+        run: python ghost-agent/tests/smoke_real_ghost.py
