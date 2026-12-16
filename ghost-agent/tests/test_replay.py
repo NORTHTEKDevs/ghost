@@ -124,3 +124,96 @@ def test_ghost_looks_while_you_talk_and_acts_only_after(ghost):
     acts = [c for c in calls(ghost) if c.get("call") == "ghost_act"]
     assert len(acts) == 1  # the click planned on the partial sentence was dropped, the final plan ran
     assert s.history[-1]["task"] == "approve the invoice in Invoice Editor and nothing else"
+
+
+# -- same task, different values ------------------------------------------------
+from recipes import template, values  # noqa: E402
+
+OPEN = use(11, "ghost_act", {"window": "Invoice Editor", "name": "Invoice", "action": "type", "text_input": "INV-2041"})
+INV_CHECK = [{"tool": "ghost_assert", "arguments": {"predicate": "value-equals", "name": "Invoice", "text": "INV-2041"}},
+             GOOD_CHECK[0]]
+FINISH_INV = use(12, "finish", {"summary": "INV-2041 approved", "checks": INV_CHECK})
+
+
+def test_values_and_templates():
+    assert values('Rename "Acme Corp" to "Acme Inc" on 3/15.') == ["Acme Corp", "Acme Inc", "3/15"]
+    assert template("Approve INV-2041 in Invoice Editor") == template("approve INV-77 in invoice editor!")
+    assert values("approve it") == []
+
+
+def test_a_new_value_replays_the_recipe_with_the_value_swapped(ghost, tmp_path):
+    rec = Recipes(tmp_path / "r.json")
+    brain = ScriptedBrain([[OPEN, APPROVE], [FINISH_INV]])
+    s, _, _, _ = make(ghost, brain, recipes=rec)
+    starts = []
+    s.listeners.append(lambda k, row: starts.append(row) if k == "replay_start" else None)
+    assert s.run_task("Approve INV-2041 in Invoice Editor").status == "verified"
+    seen = len(brain.seen)
+
+    o = s.run_task("Approve INV-2042 in Invoice Editor")
+    assert o.status == "verified" and o.turns == 0 and len(brain.seen) == seen
+    assert starts[-1]["adapted"] == {"INV-2041": "INV-2042"}
+    typed = [c["args"]["text_input"] for c in calls(ghost) if c.get("call") == "ghost_act" and c["args"].get("action") == "type"]
+    assert typed == ["INV-2041", "INV-2042"]
+    asserted = [c["args"].get("text") for c in calls(ghost) if c.get("call") == "ghost_assert"]
+    assert "INV-2042" in asserted  # the check proved the new value, not the old one
+    assert "INV-2042" in o.summary
+    assert rec.get("Approve INV-2041 in Invoice Editor")["replays"] == 1  # counted on the recipe it came from
+
+
+def test_a_value_the_app_never_saw_keeps_the_recipe_exact(tmp_path):
+    rec = Recipes(tmp_path / "r.json")
+    rec.put("Approve INV-2041 in Invoice Editor", [{"name": "ghost_act", "args": APPROVE["input"]}],
+            GOOD_CHECK, 1.0)
+    assert rec.get("Approve INV-2041 in Invoice Editor") is not None
+    assert rec.get("Approve INV-2042 in Invoice Editor") is None  # clicking Approve again would not touch INV-2042
+
+
+def test_checks_that_ignore_the_value_keep_the_recipe_exact(tmp_path):
+    rec = Recipes(tmp_path / "r.json")
+    rec.put("Approve INV-2041 in Invoice Editor", [{"name": "ghost_act", "args": OPEN["input"]}], GOOD_CHECK, 1.0)
+    assert rec.get("Approve INV-2042 in Invoice Editor") is None
+
+
+def test_a_new_value_is_never_pasted_into_a_shell_command(tmp_path):
+    rec = Recipes(tmp_path / "r.json")
+    rec.put("archive report-2041", [{"name": "ghost_shell", "args": {"cmd": "mv report-2041 old/"}}],
+            [{"tool": "ghost_assert", "arguments": {"predicate": "value-equals", "name": "Last", "text": "report-2041"}}], 1.0)
+    assert rec.get("archive report-2041") is not None
+    assert rec.get("archive x;rm-2042") is None
+
+
+def test_longer_values_are_not_split(tmp_path):
+    rec = Recipes(tmp_path / "r.json")
+    rec.put("open 41", [{"name": "ghost_act", "args": {"name": "Invoice", "action": "type", "text_input": "41 and 410"}}],
+            [{"tool": "ghost_assert", "arguments": {"predicate": "value-equals", "name": "Invoice", "text": "41"}}], 1.0)
+    r = rec.get("open 52")
+    assert r["steps"][0]["args"]["text_input"] == "52 and 410"
+
+
+def test_the_panel_lists_and_forgets_saved_tasks(ghost, tmp_path):
+    import json as _json
+    import urllib.request
+
+    from panel import Panel
+
+    rec = Recipes(tmp_path / "r.json")
+    rec.put("approve it", [{"name": "ghost_act", "args": APPROVE["input"]}], GOOD_CHECK, 1.0)
+    rec.put("Approve INV-2041 in Invoice Editor", [{"name": "ghost_act", "args": OPEN["input"]}], INV_CHECK, 1.0)
+    s, _, _, _ = make(ghost, ScriptedBrain([]), recipes=rec)
+    p = Panel(s)
+    base = p.url.split("/?")[0]
+    try:
+        def req(path, body=None):
+            r = urllib.request.Request(f"{base}{path}?t={p.token}",
+                                       data=None if body is None else _json.dumps(body).encode(), method="POST" if body is not None else "GET")
+            return _json.loads(urllib.request.urlopen(r, timeout=5).read())
+        got = req("/recipes")
+        assert [i["task"] for i in got["items"]] == ["Approve INV-2041 in Invoice Editor", "approve it"]
+        assert got["items"][0]["general"] is True and got["items"][1]["general"] is False
+        assert "args" not in _json.dumps(got)  # typed text never leaves the store through the list
+        assert req("/recipes/forget", {"task": "approve it"})["forgot"] == 1
+        assert req("/recipes/forget", {"all": True})["forgot"] == 1
+        assert Recipes(tmp_path / "r.json").list() == []
+    finally:
+        p.close()

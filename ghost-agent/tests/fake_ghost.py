@@ -59,7 +59,8 @@ def call(name, a):
     if name == "ghost_window":
         return text({"windows": [{"name": "Invoice Editor", "surface": "hidden"}]})
     if name == "ghost_see":
-        els = [{"name": "Status", "role": "edit", "value": state["Status"]}, {"name": "Approve", "role": "button"}]
+        els = [{"name": "Status", "role": "edit", "value": state["Status"]}, {"name": "Approve", "role": "button"},
+               {"name": "Invoice", "role": "edit", "value": state.get("Invoice", "")}]
         if a.get("mode") == "delta":
             snaps = state.setdefault("snaps", {})
             seq = len(snaps) + 1
@@ -73,6 +74,9 @@ def call(name, a):
     if name == "ghost_act":
         if a.get("name") == "Approve" and a.get("action") == "click":
             state["Status"] = "Approved"
+            return text({"verified": True, "focus_preserved": True})
+        if a.get("action") == "type" and a.get("name") in ("Status", "Invoice"):
+            state[a["name"]] = a.get("text_input", a.get("text", ""))
             return text({"verified": True, "focus_preserved": True})
         return text({"verified": False})
     if name == "ghost_assert":

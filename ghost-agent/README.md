@@ -49,10 +49,24 @@ now and is told what the replay did. Approvals still apply to replayed steps,
 and a task you redirected midway is not saved. `--no-replay` always uses the
 model. The evaluation harness never replays, so its numbers measure the model.
 
-Recipes hold the arguments Ghost was called with, including text it typed.
-They stay on this machine; delete the file to forget them.
+A recipe also covers the same task with different values. Values are the
+parts of the wording that hold a digit (INV-2041, 42, 3/15) or sit in quotes
+("Acme Corp"). After "approve INV-2041" is saved, "approve INV-2042" replays
+the same steps with INV-2042 in place of INV-2041, and the checks prove the
+new value. This only happens when every value in the wording was actually
+used in a step or check and at least one check names it; otherwise a click on
+"Approve" could land on whatever invoice is open, so the recipe stays tied to
+its exact wording. Recipes with a shell command are never adapted, so a new
+value is never pasted into one.
 
-<img src="docs/panel-replay.png" width="440" alt="The same invoice task asked twice. The first run takes three model turns and is saved; the second shows 1 step from last time, no model needed, then Done the same way as last time, checked in the app, with no model turns.">
+Recipes hold the arguments Ghost was called with, including text it typed.
+They stay on this machine. The sliders button lists saved tasks (wording,
+step count, how often each replayed; never the typed text) with Forget and
+Forget all; deleting the file works too.
+
+<img src="docs/panel-saved.png" width="440" alt="The settings sheet with custom instructions and a Saved tasks list. Each task shows its step count, how often it replayed, and whether it works with other values, with a Forget button.">
+
+<img src="docs/panel-replay.png" width="440" alt="Approve INV-2041 runs with three model turns and is saved. Approve INV-2042 then replays 2 steps from an earlier task with INV-2042 in place of INV-2041, types INV-2042, and finishes checked in the app with no model turns.">
 
 ## Follow-ups and talking
 
@@ -165,8 +179,9 @@ mid-turn, hard stop, context pruning, change tracking, model routing, the
 control panel's HTTP surface (token, origin check, approvals, stop,
 push-to-talk, event stream, settings), Show me mode (actions hidden and
 refused, pointing found and drawn, a missing control reported), Careful speed,
-custom instructions in the cached prompt, replay (no model call on a repeat,
-hand-over when its checks fail, approvals still asked, redirected tasks not
+custom instructions in the cached prompt, replay (no model call on a repeat, new values swapped in
+only when a check names them and never into shell commands, the saved-task
+list and Forget, hand-over when its checks fail, approvals still asked, redirected tasks not
 saved), follow-up memory, look-while-you-talk (looking before the end of
 speech, no action on the partial plan), the double-Esc timing (injected and
 slow presses ignored), settings persistence, and the evaluation harness, including that a weak

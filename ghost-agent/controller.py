@@ -664,8 +664,12 @@ class Session:
     def _replay(self, task: str, rec: dict) -> tuple[bool, str]:
         """Run a saved recipe without the model. Returns (verified, note for the model if not)."""
         steps = rec["steps"]
-        self._log("replay_start", steps=len(steps), seconds_before=rec.get("seconds"), replays=rec.get("replays", 0))
-        self.console.say(f"\n[replay] {len(steps)} steps that worked last time\n")
+        adapted = rec.get("adapted") or {}
+        self._log("replay_start", steps=len(steps), seconds_before=rec.get("seconds"), replays=rec.get("replays", 0),
+                  adapted=adapted, source=rec.get("source") if adapted else None)
+        swap = ", ".join(f"{n} for {o}" for o, n in adapted.items())
+        self.console.say(f"\n[replay] {len(steps)} steps that worked last time" + (f", with {swap}" if swap else "") + "\n")
+        how = f" (adapted from \"{rec.get('source')}\", with {swap})" if swap else ""
         for i, st in enumerate(steps, 1):
             res = self._run_tool({"id": f"rp{i}", "name": st["name"], "input": dict(st.get("args") or {})})
             if self.stopped.is_set():
@@ -678,7 +682,7 @@ class Session:
                     return False, f"Ghost had started replaying the {len(steps)} steps that worked for this task " \
                                   f"before and was interrupted after step {i - 1}. Look at the app before acting."
                 self._log("replay_end", ok=False, reason="step failed", at=i)
-                return False, f"Ghost replayed the steps that worked for this task last time; step {i} " \
+                return False, f"Ghost replayed the steps that worked for this task last time{how}; step {i} " \
                               f"({st['name']} {json.dumps(st.get('args'))[:200]}) failed: {why}. Steps before it ran. " \
                               "The app may be partly done: look before acting, then finish the task."
         self._weak_ok = True  # these checks already proved this task once
@@ -690,10 +694,10 @@ class Session:
             self._log("replay_end", ok=True)
             self.console.say(f"\n[done (verified, replayed)] {summary}\n")
             if self.recipes:
-                self.recipes.bump(task)
+                self.recipes.bump(rec.get("source") or task)
             return True, summary
         self._log("replay_end", ok=False, reason="checks failed")
-        return False, "Ghost replayed every step that worked for this task last time, but the checks did not pass:\n" \
+        return False, f"Ghost replayed every step that worked for this task last time{how}, but the checks did not pass:\n" \
                       + "\n".join(notes) + "\nLook at the app and finish the task."
 
     def _context_note(self) -> str:

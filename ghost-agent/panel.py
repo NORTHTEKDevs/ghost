@@ -78,6 +78,10 @@ class Panel:
                     self.wfile.write(body)
                 elif path == "/status":
                     self._json(200, panel.status())
+                elif path == "/recipes":
+                    r = panel.session.recipes
+                    self._json(200, {"enabled": r is not None and panel.session.replay,
+                                     "items": r.list() if r is not None else []})
                 elif path == "/events":
                     self._sse()
                 else:
@@ -139,6 +143,17 @@ class Panel:
                         except OSError:
                             pass
                     return self._json(200, {**new, "applies": "next task" if panel.session.running.is_set() else "now"})
+                if path == "/recipes/forget":
+                    r = panel.session.recipes
+                    if r is None:
+                        return self._json(200, {"forgot": 0})
+                    try:
+                        req = json.loads(body or b"{}")
+                    except ValueError:
+                        return self._json(400, {"error": "bad json"})
+                    if req.get("all"):
+                        return self._json(200, {"forgot": r.forget_all()})
+                    return self._json(200, {"forgot": int(r.forget(str(req.get("task") or "")))})
                 if path == "/stop":
                     panel.session.interrupt(hard=True)
                     return self._json(200, {"ok": True})
