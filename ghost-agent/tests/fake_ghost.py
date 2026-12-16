@@ -59,8 +59,17 @@ def call(name, a):
     if name == "ghost_window":
         return text({"windows": [{"name": "Invoice Editor", "surface": "hidden"}]})
     if name == "ghost_see":
-        return text({"elements": [{"name": "Status", "role": "edit", "value": state["Status"]},
-                                  {"name": "Approve", "role": "button"}]})
+        els = [{"name": "Status", "role": "edit", "value": state["Status"]}, {"name": "Approve", "role": "button"}]
+        if a.get("mode") == "delta":
+            snaps = state.setdefault("snaps", {})
+            seq = len(snaps) + 1
+            snaps[seq] = els
+            old = snaps.get(a.get("since_seq"))
+            if old is None:
+                return text({"seq": seq, "baseline": True, "added": els, "removed": [], "updated": []})
+            upd = [e for e in els if e not in old]
+            return text({"seq": seq, "baseline": False, "added": [], "removed": [], "updated": upd})
+        return text({"elements": els})
     if name == "ghost_act":
         if a.get("name") == "Approve" and a.get("action") == "click":
             state["Status"] = "Approved"
@@ -68,6 +77,8 @@ def call(name, a):
         return text({"verified": False})
     if name == "ghost_assert":
         got = state.get(a.get("name", ""), "")
+        if a.get("predicate") == "element-exists" and a.get("name") in ("Status", "Approve"):
+            return text({"passed": True})
         if a.get("predicate") == "value-equals" and got == a.get("text"):
             return text({"passed": True, "value": got})
         return text(f"assertion failed: value is {got!r}", err=True)

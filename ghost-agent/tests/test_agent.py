@@ -10,7 +10,7 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from controller import Console, ScriptedBrain, Session, Turn
+from controller import Console, RoutedBrain, ScriptedBrain, Session, Turn
 from ghost_mcp import GhostMCP
 
 
@@ -89,7 +89,7 @@ def test_verified_finish_completes_and_tool_results_reach_the_model(ghost):
     assert o.status == "verified"
     second_turn = brain.seen[1]
     results = [b for b in second_turn[-1]["content"] if b["type"] == "tool_result"]
-    assert results and '"verified": true' in results[0]["content"][0]["text"]
+    assert results and json.loads(results[0]["content"][0]["text"])["verified"] is True
     assert "[done (verified)]" in out.text
 
 
@@ -212,3 +212,62 @@ def test_controller_owns_stop_and_reset(ghost):
     names = {t["name"] for t in s.tools}
     assert "ghost_stop" not in names and "ghost_reset" not in names
     assert {"finish", "ask_user", "give_up"} <= names
+
+
+def test_each_action_result_carries_what_changed_in_the_window(ghost):
+    s, brain, _, _ = make(ghost, [[APPROVE], [use(2, "give_up", {"reason": "."})]])
+    s.run_task("x")
+    result = brain.seen[1][-1]["content"][0]["content"][0]["text"]
+    changes = json.loads(result)["changes"]
+    assert changes["updated"] == [{"role": "edit", "name": "Status", "value": "Approved"}]
+
+
+def test_watch_can_be_turned_off(ghost):
+    s, brain, _, _ = make(ghost, [[APPROVE], [use(2, "give_up", {"reason": "."})]], watch=False)
+    s.run_task("x")
+    assert "changes" not in brain.seen[1][-1]["content"][0]["content"][0]["text"]
+    assert not any(c.get("args", {}).get("mode") == "delta" for c in calls(ghost))
+
+
+class Tagged(ScriptedBrain):
+    def __init__(self, tag, turns):
+        super().__init__(turns)
+        self.tag = tag
+
+    def turn(self, *a):
+        t = super().turn(*a)
+        t.model = self.tag
+        return t
+
+
+def test_routing_plans_strong_runs_fast_and_escalates_after_a_miss(ghost):
+    miss = use(1, "ghost_act", {"window": "Invoice Editor", "name": "Nope", "action": "click"})
+    see = use(2, "ghost_see", {"window": "Invoice Editor"})
+    strong = Tagged("strong", [[miss], [see], [APPROVE | {"id": "t3"}]])
+    fast = Tagged("fast", [[use(4, "finish", {"summary": "ok", "checks": GOOD_CHECK})]])
+    models = []
+    s, _, _, _ = make(ghost, RoutedBrain(fast, strong))
+    s.listeners.append(lambda k, row: models.append(row["model"]) if k == "model" else None)
+    assert s.run_task("x").status == "verified"
+    # plan on strong; the unverified click keeps strong for two more turns; then fast
+    assert models == ["strong", "strong", "strong", "fast"]
+
+
+def test_events_stream_the_whole_task(ghost):
+    s, _, _, _ = make(ghost, [[APPROVE], [use(2, "finish", {"summary": "ok", "checks": GOOD_CHECK})]])
+    kinds = []
+    s.listeners.append(lambda k, row: kinds.append(k))
+    s.run_task("x")
+    for k in ("task_start", "state", "model", "tool_start", "tool", "finish", "task_end"):
+        assert k in kinds
+
+
+def test_existence_only_checks_get_one_pushback(ghost):
+    weak = [{"tool": "ghost_assert", "arguments": {"predicate": "element-exists", "name": "Approve"}}]
+    s, brain, _, _ = make(ghost, [
+        [use(1, "finish", {"summary": "s", "checks": weak})],
+        [use(2, "finish", {"summary": "s", "checks": weak})],
+    ])
+    o = s.run_task("x")
+    assert o.status == "verified" and len(brain.seen) == 2
+    assert "only tests that an element exists" in json.dumps(brain.seen[1][-1])

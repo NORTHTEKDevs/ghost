@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost</title>
+<style>
+  :root {
+    --bg: #0f1113; --panel: #171a1d; --raise: #1f2327; --line: #2a2f35;
+    --text: #e8eaed; --muted: #9aa1a9; --faint: #6b727a;
+    --accent: #3fb68b; --accent-ink: #0b2a1f; --warn: #e0a84a; --bad: #e5604d; --info: #6aa6e8;
+    --radius: 10px; --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: .2px; }
+  .pill { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--raise); color: var(--muted);
+          border: 1px solid var(--line); display: flex; align-items: center; gap: 6px; }
+  .pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); display: inline-block; }
+  .pill.working i { background: var(--accent); animation: pulse 1.1s infinite; }
+  .pill.approval i, .pill.question i { background: var(--warn); }
+  .pill.stopped i { background: var(--bad); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #feed { flex: 1; overflow-y: auto; padding: 12px 14px 4px; display: flex; flex-direction: column; gap: 8px; }
+  .empty { margin: auto; text-align: center; color: var(--muted); max-width: 300px; }
+  .empty b { color: var(--text); display: block; font-size: 15px; margin-bottom: 6px; }
+  .task { font-weight: 600; padding: 8px 0 2px; border-top: 1px solid var(--line); margin-top: 6px; }
+  .task:first-child { border-top: 0; margin-top: 0; }
+  .say { color: var(--text); white-space: pre-wrap; }
+  .row { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; font-size: 13px;
+         padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .row .n { font-family: var(--mono); font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .n span { color: var(--muted); }
+  .row .m { font-family: var(--mono); font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--faint); }
+  .row.pending .dot { border-color: var(--info); border-top-color: transparent; animation: spin .8s linear infinite; }
+  .row.ok .dot { background: var(--accent); border-color: var(--accent); }
+  .row.unverified .dot { background: var(--warn); border-color: var(--warn); }
+  .row.error .dot, .row.refused .dot { background: var(--bad); border-color: var(--bad); }
+  .row .err { grid-column: 2 / 4; color: var(--bad); font-size: 12px; white-space: pre-wrap; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .note { font-size: 12px; color: var(--faint); padding-left: 2px; }
+  .you { align-self: flex-end; max-width: 85%; background: #213a31; border: 1px solid #2f5646; padding: 6px 10px; border-radius: 10px 10px 2px 10px; }
+  .card { border-radius: var(--radius); padding: 10px 12px; border: 1px solid var(--line); background: var(--raise); }
+  .card h4 { margin: 0 0 4px; font-size: 13px; }
+  .card pre { margin: 6px 0 8px; font: 12px/1.4 var(--mono); color: var(--muted); white-space: pre-wrap; word-break: break-all; max-height: 140px; overflow: auto; }
+  .card.ask { border-color: #6b5426; background: #2a2416; }
+  .card.done { border-color: #2f5646; background: #16261f; }
+  .card.fail { border-color: #6b5426; background: #2a2416; }
+  .card.stop { border-color: #6e2f27; background: #2b1714; }
+  .card ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+  .btns { display: flex; gap: 8px; }
+  button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--raise); color: var(--text); padding: 7px 12px; cursor: pointer; }
+  button:hover { border-color: var(--faint); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--info); outline-offset: 1px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+  .stats { display: flex; gap: 12px; padding: 6px 14px; font: 11px var(--mono); color: var(--faint); border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .stats b { color: var(--muted); font-weight: 500; }
+  footer { padding: 10px 14px 14px; background: var(--panel); border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: end; }
+  textarea { resize: none; min-height: 40px; max-height: 120px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
+             background: var(--bg); color: var(--text); font: inherit; }
+  #mic { width: 42px; height: 40px; padding: 0; display: grid; place-items: center; }
+  #mic.live { background: var(--bad); border-color: var(--bad); }
+  #mic[hidden] { display: none; }
+  #stop { height: 40px; }
+  #stop:disabled { opacity: .4; cursor: default; }
+  .hint { grid-column: 1 / 4; font-size: 11px; color: var(--faint); }
+  kbd { font: 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#3fb68b" d="M12 2a8 8 0 0 0-8 8v11.2c0 .7.8 1 1.3.6L7.5 20l2.2 1.8c.4.3.9.3 1.3 0L12 21l1 .8c.4.3.9.3 1.3 0l2.2-1.8 2.2 1.8c.5.4 1.3.1 1.3-.6V10a8 8 0 0 0-8-8Zm-3 7.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg>
+    Ghost
+  </div>
+  <div class="pill" id="pill"><i></i><span id="state">connecting</span></div>
+</header>
+<main id="feed" aria-live="polite">
+  <div class="empty" id="empty"><b>Tell Ghost what to do.</b>It works your apps in the background, shows every action here, and reports done only when it has checked the result.</div>
+</main>
+<div class="stats" id="stats"></div>
+<footer>
+  <textarea id="input" rows="1" placeholder="Tell Ghost what to do" aria-label="Instruction"></textarea>
+  <button id="mic" title="Hold to talk (or hold Space)" aria-label="Hold to talk" hidden>
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-2.1A7 7 0 0 0 19 12h-2Z"/></svg>
+  </button>
+  <button id="stop" class="danger" disabled title="Stop now (Esc)">Stop</button>
+  <div class="hint"><kbd>Enter</kbd> send or redirect &nbsp; <kbd>Esc</kbd> stop &nbsp; <span id="voicehint"></span></div>
+</footer>
+<script>
+const T = new URLSearchParams(location.search).get("t");
+const $ = (id) => document.getElementById(id);
+const feed = $("feed"), input = $("input");
+let state = "idle", say = null, pendingAsk = null;
+const rows = new Map();
+const stats = { model: [], first: [], tool: [], verified: 0, unverified: 0, turns: 0 };
+
+function api(path, body, type) {
+  return fetch(path + "?t=" + encodeURIComponent(T), {
+    method: "POST", headers: { "Content-Type": type || "application/json", "X-Ghost-Token": T },
+    body: type ? body : JSON.stringify(body || {}),
+  });
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function add(node) {
+  $("empty")?.remove();
+  const stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+  feed.appendChild(node);
+  if (stick) feed.scrollTop = feed.scrollHeight;
+  return node;
+}
+function med(a) { if (!a.length) return "-"; const s = [...a].sort((x, y) => x - y); return Math.round(s[s.length >> 1]) + "ms"; }
+function renderStats() {
+  const v = stats.verified + stats.unverified;
+  $("stats").innerHTML =
+    `<span>turns <b>${stats.turns}</b></span><span>model <b>${med(stats.model)}</b></span>` +
+    `<span>first token <b>${med(stats.first)}</b></span><span>action <b>${med(stats.tool)}</b></span>` +
+    `<span>verified <b>${v ? Math.round(100 * stats.verified / v) + "%" : "-"}</b></span>`;
+}
+function setState(s) {
+  state = s;
+  $("pill").className = "pill " + s;
+  $("state").textContent = { idle: "ready", working: "working", approval: "needs approval", question: "has a question", stopped: "stopped" }[s] || s;
+  $("stop").disabled = !(s === "working" || s === "approval" || s === "question");
+  input.placeholder = s === "working" ? "Type to redirect Ghost" : s === "approval" ? "Allow or deny above" : s === "question" ? "Answer Ghost's question" : "Tell Ghost what to do";
+}
+function brief(args) {
+  if (!args) return "";
+  const keys = ["window", "name", "action", "op", "text_input", "keys", "url", "cmd", "for", "mode"];
+  return keys.filter((k) => args[k] != null).map((k) => `${k}=${String(args[k]).slice(0, 40)}`).join(" ");
+}
+function endSay() { say = null; }
+
+const on = {
+  hello(d) { setState(d.state); if (d.voice) { $("mic").hidden = false; $("voicehint").innerHTML = "<kbd>Space</kbd> hold to talk"; } },
+  state(d) { setState(d.state); },
+  task_start(d) { endSay(); add(el("div", "task", d.task)); },
+  text(d) { if (!say) say = add(el("div", "say", "")); say.textContent += d.delta; if (feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120) feed.scrollTop = feed.scrollHeight; },
+  model(d) {
+    endSay();
+    if (d.cancelled) return;
+    stats.turns++; stats.model.push(d.ms); if (d.first_token_ms) stats.first.push(d.first_token_ms); renderStats();
+  },
+  tool_start(d) {
+    endSay();
+    const r = el("div", "row pending");
+    r.append(el("div", "dot"));
+    const n = el("div", "n"); n.textContent = d.name.replace(/^ghost_/, "") + " "; const s = el("span", null, brief(d.args)); n.append(s); r.append(n);
+    r.append(el("div", "m", ""));
+    rows.set(d.id, r); add(r);
+  },
+  tool(d) {
+    const r = rows.get(d.id) || on.tool_start(d) || rows.get(d.id);
+    r.className = "row " + (!d.ok ? "error" : d.verified === false ? "unverified" : "ok");
+    let m = Math.round(d.ms) + "ms";
+    if (d.verified === true) { m = "verified " + m; stats.verified++; }
+    if (d.verified === false) { m = "not verified " + m; stats.unverified++; }
+    if (d.changes) { const c = Object.entries(d.changes).map(([k, v]) => `${v} ${k}`).join(", "); if (c) m = c + " · " + m; }
+    r.querySelector(".m").textContent = m;
+    if (d.error) r.append(el("div", "err", d.error));
+    stats.tool.push(d.ms); renderStats();
+  },
+  escalate(d) { add(el("div", "note", "Strong model: " + d.reason)); },
+  steer(d) { add(el("div", "you", d.text)); },
+  heard(d) { add(el("div", "note", "Heard: " + d.text)); },
+  ask(d) {
+    endSay();
+    const c = el("div", "card ask");
+    if (d.ask === "approval") {
+      c.append(el("h4", null, "Allow " + d.tool.replace(/^ghost_/, "") + "?"));
+      c.append(el("pre", null, JSON.stringify(d.args, null, 1)));
+      const b = el("div", "btns");
+      const yes = el("button", "primary", "Allow"), no = el("button", null, "Deny");
+      yes.onclick = () => answer("y", c); no.onclick = () => answer("n", c);
+      b.append(yes, no); c.append(b);
+      add(c); yes.focus();
+    } else {
+      c.append(el("h4", null, "Ghost asks"));
+      c.append(el("div", null, d.prompt.replace(/^\[question\]\s*/, "").replace(/>\s*$/, "")));
+      add(c); input.focus();
+    }
+    pendingAsk = c;
+  },
+  approval(d) { if (pendingAsk) { pendingAsk.querySelector(".btns")?.replaceWith(el("div", "note", d.allowed ? "Allowed" : "Denied")); pendingAsk = null; } },
+  finish(d) {
+    const c = el("div", "card " + (d.ok ? "done" : "fail"));
+    c.append(el("h4", null, d.ok ? "Done, checked" : "Not done yet: a check failed"));
+    if (d.summary) c.append(el("div", null, d.summary));
+    const ul = el("ul"); (d.notes || []).forEach((n) => ul.append(el("li", null, n.slice(0, 180)))); c.append(ul);
+    add(c);
+  },
+  give_up(d) { const c = el("div", "card fail"); c.append(el("h4", null, "Gave up")); c.append(el("div", null, d.reason)); add(c); },
+  stop() { const c = el("div", "card stop"); c.append(el("h4", null, "Stopped")); c.append(el("div", null, "Ghost halted every action.")); add(c); },
+  task_end(d) { endSay(); add(el("div", "note", `${d.status} · ${d.turns} turns · ${d.seconds}s`)); },
+  pause() { add(el("div", "note", "Listening. Actions paused.")); },
+};
+function answer(text, card) { api("/input", { text }); if (card) card.querySelector(".btns")?.replaceWith(el("div", "note", text === "y" ? "Allowed" : "Denied")); pendingAsk = null; }
+
+function connect() {
+  const es = new EventSource("/events?t=" + encodeURIComponent(T));
+  for (const k of Object.keys(on)) es.addEventListener(k, (e) => on[k](JSON.parse(e.data)));
+  es.onerror = () => { setState("connecting"); };
+}
+
+function send() {
+  const text = input.value.trim(); if (!text) return;
+  input.value = ""; autosize();
+  if (state === "question" && pendingAsk) { pendingAsk.append(el("div", "note", "You: " + text)); pendingAsk = null; }
+  api("/input", { text });
+}
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 120) + "px"; }
+input.addEventListener("input", autosize);
+input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+$("stop").onclick = () => api("/stop");
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); api("/stop"); }
+  if (e.code === "Space" && !e.repeat && document.activeElement !== input && !$("mic").hidden) { e.preventDefault(); talk(true); }
+});
+document.addEventListener("keyup", (e) => { if (e.code === "Space" && document.activeElement !== input) talk(false); });
+
+// Push-to-talk: record while held, transcribe locally on release.
+let rec = null, chunks = [];
+async function talk(down) {
+  if (down) {
+    if (rec) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      api("/hold", { on: true });
+      const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/mp4";
+      rec = new MediaRecorder(stream, { mimeType: type }); chunks = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: rec.mimeType }); rec = null;
+        $("mic").classList.remove("live");
+        if (blob.size < 2000) { api("/hold", { on: false }); return; }
+        const r = await api("/voice", blob, blob.type.split(";")[0]);
+        const j = await r.json().catch(() => ({}));
+        if (j.error) add(el("div", "note", "Voice: " + j.error));
+      };
+      rec.start(); $("mic").classList.add("live");
+    } catch (err) { add(el("div", "note", "Microphone unavailable: " + err.message)); }
+  } else if (rec && rec.state === "recording") {
+    rec.stop();
+  }
+}
+$("mic").addEventListener("pointerdown", () => talk(true));
+$("mic").addEventListener("pointerup", () => talk(false));
+$("mic").addEventListener("pointerleave", () => talk(false));
+renderStats(); connect(); input.focus();
+</script>
+</body>
+</html>

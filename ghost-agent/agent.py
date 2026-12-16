@@ -22,10 +22,11 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from controller import AnthropicBrain, Console, ScriptedBrain, Session
-from ghost_mcp import GhostMCP, find_ghost_exe
+from controller import AnthropicBrain, Console, RoutedBrain, ScriptedBrain, Session  # noqa: E402
+from ghost_mcp import GhostMCP, find_ghost_exe  # noqa: E402
 
 DEFAULT_MODEL = os.environ.get("GHOST_AGENT_MODEL", "claude-sonnet-4-6")
+DEFAULT_FAST_MODEL = os.environ.get("GHOST_AGENT_FAST_MODEL", "claude-haiku-4-5")
 
 
 def load_tasks(source: str) -> list[str]:
@@ -75,13 +76,28 @@ def summarize(trace_path: str) -> str:
             f"tool calls: {len(tools)} (median {med(tools):.0f}ms, {unver} not verified)  trace: {trace_path}")
 
 
+def routed(args) -> bool:
+    return bool(args.fast_model) and args.fast_model.lower() != "none" and args.fast_model != args.model
+
+
+def describe_models(args) -> str:
+    return f"{args.fast_model} (fast) + {args.model} (plans, recovers)" if routed(args) else args.model
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     src = p.add_mutually_exclusive_group()
     src.add_argument("--task", help="Run one task and exit")
     src.add_argument("--tasks", help="JSON task list (file or URL), run in order")
     p.add_argument("--ghost", help="Path to ghost-mcp (default: $GHOST_MCP, PATH, ../target)")
-    p.add_argument("--model", default=DEFAULT_MODEL)
+    p.add_argument("--model", default=DEFAULT_MODEL, help="Strong model: plans, and takes over after a miss")
+    p.add_argument("--fast-model", default=DEFAULT_FAST_MODEL,
+                   help="Fast model for routine turns; 'none' uses --model for every turn")
+    p.add_argument("--ui", action="store_true", help="Open the control panel (live feed, stop, approvals, voice)")
+    p.add_argument("--port", type=int, default=0, help="Control panel port (default: random)")
+    p.add_argument("--voice-model", default="base.en",
+                   help="Local faster-whisper model for push-to-talk, or 'off' (default base.en)")
+    p.add_argument("--no-watch", action="store_true", help="Do not attach UI changes to each action result")
     p.add_argument("--approve", choices=["ask", "auto", "dry-run"], default="ask",
                    help="ask (default): confirm shell, flows, network and window-close; auto: never ask; "
                         "dry-run: read-only tools run, every action is refused")
@@ -95,14 +111,31 @@ def main() -> int:
     args = p.parse_args()
 
     ghost = GhostMCP([find_ghost_exe(args.ghost)]).initialize()
-    brain = mock_brain() if args.mock else AnthropicBrain(args.model)
+    if args.mock:
+        brain = mock_brain()
+    elif routed(args):
+        brain = RoutedBrain(AnthropicBrain(args.fast_model), AnthropicBrain(args.model))
+    else:
+        brain = AnthropicBrain(args.model)
     console = Console()
     session = Session(ghost, brain, console, policy_mode="dry-run" if args.dry_run else args.approve,
                       toolset=args.toolset, max_turns=args.max_turns, trace_path=args.trace,
-                      allow_unverified=args.allow_unverified)
+                      allow_unverified=args.allow_unverified, watch=not args.no_watch)
+    panel = None
+    if args.ui:
+        import voice
+        from panel import Panel
+
+        transcriber = None
+        if args.voice_model != "off" and voice.available():
+            transcriber = voice.Transcriber(args.voice_model)
+        panel = Panel(session, port=args.port, transcriber=transcriber)
+        panel.open()
+        console.say(f"Control panel: {panel.url}\n" + ("" if transcriber else
+                    "Voice is off (pip install faster-whisper to enable push-to-talk).\n"))
     info = ghost.server_info
     console.say(f"ghost-agent on {info.get('name', 'ghost')} {info.get('version', '')}, "
-                f"{len(session.tools)} tools, model {args.model if not args.mock else 'mock'}\n")
+                f"{len(session.tools)} tools, model {'mock' if args.mock else describe_models(args)}\n")
 
     failures = 0
     try:
@@ -132,6 +165,8 @@ def main() -> int:
         failures += 1
     finally:
         console.say("\n" + summarize(args.trace) + "\n")
+        if panel:
+            panel.close()
         ghost.close()
     return 1 if failures else 0
 

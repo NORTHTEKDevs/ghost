@@ -33,6 +33,9 @@ CONTROLLER_ONLY = {"ghost_stop", "ghost_reset", "ghost_focus_policy"}
 # Tools a completion check may use: read-only predicates over real app state.
 CHECK_TOOLS = {"ghost_assert", "ghost_wait", "ghost_tab_wait_for", "ghost_query", "ghost_find", "ghost_tab_find"}
 
+# Acting desktop verbs whose effect is read back as a UI delta after they run.
+WATCH_TOOLS = {"ghost_act", "ghost_key", "ghost_scroll", "ghost_drag", "ghost_run"}
+
 FINISH_TOOL = {
     "name": "finish",
     "description": (
@@ -83,7 +86,7 @@ How to work fast and correctly:
 - Act by name and role with ghost_act, not by coordinates. Name the window once; later calls follow the anchor.
 - Batch known sequences into one ghost_run flow instead of many single calls. Call independent read-only tools in parallel in one turn.
 - Wait with ghost_wait for=element|value|navigate, never fixed sleeps.
-- Every action returns verified. verified=false means nothing visibly changed: look again before retrying, never repeat blindly.
+- Every action returns verified, and usually changes: what appeared, disappeared or changed in the window because of it. Read changes before deciding whether you need ghost_see again. verified=false means nothing visibly changed: look again before retrying, never repeat blindly.
 - Apps you launch with ghost_window op=launch start on Ghost's hidden desktop; that is expected.
 - For web work prefer ghost_browser_launch plus ghost_tab_* tools.
 - A tool call may be refused by the human or by an emergency stop. Respect it: do not try to route around a refusal.
@@ -104,6 +107,7 @@ class Turn:
     total_ms: float
     cancelled: bool = False
     usage: dict = field(default_factory=dict)
+    model: str = ""
 
 
 class Brain(Protocol):
@@ -137,7 +141,33 @@ class AnthropicBrain:
             msg = stream.get_final_message()
         content = [b.model_dump(exclude_none=True) for b in msg.content]
         usage = msg.usage.model_dump() if msg.usage else {}
-        return Turn(content, msg.stop_reason, first, (time.perf_counter() - t0) * 1000, usage=usage)
+        return Turn(content, msg.stop_reason, first, (time.perf_counter() - t0) * 1000, usage=usage, model=self.model)
+
+
+class RoutedBrain:
+    """A fast model for routine turns, a strong one when it matters.
+
+    The strong model plans the first turn of every task and takes over for a
+    few turns after anything goes wrong: a tool error, an action that did not
+    verify, a failed completion check, or a new instruction from the human.
+    Most turns of a working task are "read the result, take the obvious next
+    step", which the fast model does at a fraction of the latency.
+    """
+
+    def __init__(self, fast: Brain, strong: Brain, boost_turns: int = 2):
+        self.fast, self.strong, self.boost_turns = fast, strong, boost_turns
+        self.boost = 0
+
+    def new_task(self) -> None:
+        self.boost = 1
+
+    def escalate(self) -> None:
+        self.boost = max(self.boost, self.boost_turns)
+
+    def turn(self, system, messages, tools, on_text, cancel):
+        brain = self.strong if self.boost > 0 else self.fast
+        self.boost = max(0, self.boost - 1)
+        return brain.turn(system, messages, tools, on_text, cancel)
 
 
 class ScriptedBrain:
@@ -230,12 +260,20 @@ class TaskOutcome:
 class Session:
     def __init__(self, ghost: GhostMCP, brain: Brain, console: Console, *, policy_mode: str = "ask",
                  toolset: str = "core", max_turns: int = 40, trace_path: str | None = None,
-                 allow_unverified: bool = False):
+                 allow_unverified: bool = False, watch: bool = True):
         self.ghost = ghost
         self.brain = brain
         self.console = console
         self.max_turns = max_turns
         self.allow_unverified = allow_unverified
+        self.watch = watch
+        self.listeners: list[Callable[[str, dict], None]] = []
+        self._seqs: dict[str, int] = {}  # window -> last ghost_see delta seq
+        self._last_window: str | None = None
+        self._weak_ok = False
+        self.state = "idle"  # idle | working | approval | question | stopped
+        self.unpaused = threading.Event()
+        self.unpaused.set()
         self.cancel = threading.Event()
         self.stopped = threading.Event()
         self.steer: queue.Queue[str] = queue.Queue()
@@ -268,9 +306,29 @@ class Session:
         return tools
 
     def _log(self, kind: str, **kw: Any) -> None:
+        """Every event goes to the trace file and to listeners (the control panel)."""
+        row = {"t": time.time(), "kind": kind, **kw}
         if self.trace:
-            self.trace.write(json.dumps({"t": time.time(), "kind": kind, **kw}) + "\n")
+            self.trace.write(json.dumps(row) + "\n")
             self.trace.flush()
+        for fn in list(self.listeners):
+            try:
+                fn(kind, row)
+            except Exception:  # a broken listener must never break the task
+                self.listeners.remove(fn)
+
+    def _set_state(self, state: str) -> None:
+        self.state = state
+        self._log("state", state=state)
+
+    def _text(self, delta: str) -> None:
+        self.console.say(delta)
+        self._log("text", delta=delta)
+
+    def _escalate(self, reason: str) -> None:
+        if hasattr(self.brain, "escalate"):
+            self.brain.escalate()
+            self._log("escalate", reason=reason)
 
     # -- human input while a task runs --------------------------------------
     def _route_console(self) -> None:
@@ -288,26 +346,45 @@ class Session:
                     self.steer.put(line.strip())
                     self.cancel.set()  # abandon the stale plan now, not after the turn
                     self.console.say(f"\n[steer] {line.strip()}\n")
+                    self._log("steer", text=line.strip())
             else:
                 self.idle_lines.put(line)
             if line is None:
                 return
 
-    def ask(self, prompt: str) -> str | None:
+    def ask(self, prompt: str, kind: str = "question", **detail: Any) -> str | None:
         self.awaiting.set()
+        self._set_state(kind)
+        self._log("ask", ask=kind, prompt=prompt.strip(), **detail)
         try:
             self.console.say(prompt)
             return self.answers.get()
         finally:
             self.awaiting.clear()
+            if self.running.is_set():
+                self._set_state("working")
+
+    def pause(self) -> None:
+        """The human started talking: hold the next action until they finish."""
+        self.unpaused.clear()
+        self._log("pause")
+
+    def resume(self) -> None:
+        if not self.unpaused.is_set():
+            self.unpaused.set()
+            self._log("resume")
 
     def interrupt(self, hard: bool) -> None:
         self.cancel.set()
+        self.unpaused.set()
+        if self.awaiting.is_set():
+            self.answers.put("n")  # a pending approval or question is declined
         if hard:
             self.stopped.set()
             self.ghost.stop()
             self.console.say("\n[stop] Ghost halted.\n")
             self._log("stop")
+            self._set_state("stopped")
 
     # -- one tool call ------------------------------------------------------
     def _approve(self, name: str, args: dict) -> bool:
@@ -315,7 +392,9 @@ class Session:
             return True
         if self.policy.mode == "dry-run":
             return False
-        ans = self.ask(f"\n[approve] {name} {json.dumps(args)[:300]}  allow? [y/N] ")
+        ans = self.ask(f"\n[approve] {name} {json.dumps(args)[:300]}  allow? [y/N] ", kind="approval",
+                       tool=name, args=args)
+        self._log("approval", tool=name, allowed=(ans or "").strip().lower() in ("y", "yes"))
         return (ans or "").strip().lower() in ("y", "yes")
 
     def _tool_result_block(self, tool_use_id: str, r: ToolResult, keep_images: bool) -> dict:
@@ -327,6 +406,7 @@ class Session:
 
     def _run_tool(self, use: dict) -> dict:
         name, args, uid = use["name"], use.get("input", {}) or {}, use["id"]
+        self.unpaused.wait(timeout=30)  # push-to-talk holds actions, never forever
         if self.stopped.is_set() or self.cancel.is_set():
             return {"type": "tool_result", "tool_use_id": uid, "is_error": True,
                     "content": [{"type": "text", "text": "skipped: the human interrupted before this ran"}]}
@@ -334,21 +414,85 @@ class Session:
             why = "dry-run: not executed" if self.policy.mode == "dry-run" else "refused by the human"
             self.console.say(f"  [{name}] {why}\n")
             return {"type": "tool_result", "tool_use_id": uid, "is_error": True, "content": [{"type": "text", "text": why}]}
+        window = args.get("window") if isinstance(args.get("window"), str) else None
+        if window:
+            self._last_window = window
+        watching = self.watch and name in WATCH_TOOLS
+        if watching:
+            self._baseline(window or self._last_window)
+        self._log("tool_start", id=uid, name=name, args=args)
         t0 = time.perf_counter()
         try:
             r = self.ghost.call(name, args)
         except Exception as e:  # transport failure: report it to the model
             r = ToolResult(name=name, ok=False, text=f"call failed: {e}")
         ms = (time.perf_counter() - t0) * 1000
+        changes = self._changes(window or self._last_window) if watching and r.ok else None
+        if changes is not None and isinstance(r.data, dict):
+            r.data["changes"] = changes
+            r.text = json.dumps(r.data, separators=(",", ":"))
         flag = "" if r.verified is None else (" verified" if r.verified else " NOT verified")
         self.console.say(f"  [{name}] {'ok' if r.ok else 'error'}{flag} {ms:.0f}ms\n")
-        self._log("tool", name=name, args=args, ok=r.ok, verified=r.verified, ms=round(ms, 1))
+        self._log("tool", id=uid, name=name, args=args, ok=r.ok, verified=r.verified, ms=round(ms, 1),
+                  error=None if r.ok else r.text[:300], changes=_count(changes))
+        if not r.ok:
+            self._escalate(f"{name} failed")
+        elif r.verified is False:
+            self._escalate(f"{name} did not verify")
         return self._tool_result_block(uid, r, keep_images=True)
+
+    # -- live perception -----------------------------------------------------
+    def _baseline(self, window: str | None) -> None:
+        """First action on a window: take a delta baseline so changes can be diffed."""
+        key = window or ""
+        if key in self._seqs:
+            return
+        try:
+            r = self.ghost.call("ghost_see", {"mode": "delta", **({"window": window} if window else {})}, timeout=10)
+            if r.ok and isinstance(r.data, dict) and "seq" in r.data:
+                self._seqs[key] = r.data["seq"]
+        except Exception:
+            pass
+
+    def _changes(self, window: str | None) -> dict | None:
+        """What changed in the window because of the action, attached to its result.
+
+        The model sees the effect of every action in the same turn, instead of
+        spending a turn and a round trip on ghost_see to find out.
+        """
+        key = window or ""
+        if key not in self._seqs:
+            return None
+        args: dict = {"mode": "delta", "since_seq": self._seqs[key]}
+        if window:
+            args["window"] = window
+        try:
+            r = self.ghost.call("ghost_see", args, timeout=10)
+        except Exception:
+            return None
+        if not (r.ok and isinstance(r.data, dict)):
+            return None
+        d = r.data
+        if "seq" in d:
+            self._seqs[key] = d["seq"]
+        out = {}
+        for k in ("added", "removed", "updated"):
+            items = d.get(k) or []
+            if items:
+                out[k] = [_slim(e) for e in items[:15]] + ([f"+{len(items) - 15} more"] if len(items) > 15 else [])
+        return out
 
     def _run_checks(self, checks: list[dict]) -> tuple[bool, list[str]]:
         notes: list[str] = []
         if not checks:
             return False, ["no checks given: name at least one read-only check that proves the result"]
+        if all(_existence_only(c) for c in checks) and not self._weak_ok:
+            # "The Save button exists" passes whether or not anything happened.
+            self._weak_ok = True
+            return False, ["every check only tests that an element exists, which is often true before the task too. "
+                           "Add a check on the value or text you changed (ghost_assert value-equals / text-present, "
+                           "ghost_wait for=value). If existence really is the result (a new dialog, a caption that "
+                           "changed), finish again with the same checks."]
         passed = True
         for c in checks:
             tool, args = c.get("tool"), c.get("arguments", {}) or {}
@@ -363,6 +507,8 @@ class Session:
             ok = r.ok and _check_passed(r)
             passed &= ok
             notes.append(f"{tool} {json.dumps(args)[:200]}: {'PASS' if ok else 'FAIL'} {r.text[:300]}")
+        if not passed:
+            self._escalate("completion check failed")
         return passed, notes
 
     # -- the task loop ------------------------------------------------------
@@ -381,6 +527,11 @@ class Session:
         t_start = time.perf_counter()
         self.cancel.clear()
         self.stopped.clear()
+        self._seqs.clear()
+        self._last_window = None
+        self._weak_ok = False
+        if hasattr(self.brain, "new_task"):
+            self.brain.new_task()
         while not self.steer.empty():
             self.steer.get_nowait()
         try:  # lift a stop this controller raised last time; a human stop stays
@@ -392,18 +543,21 @@ class Session:
             {"type": "text", "text": f"TASK: {task}\n\nCurrent desktop:\n{self._context_note()}"}]}]
         self._log("task_start", task=task)
         self.running.set()
+        self._set_state("working")
         try:
             for turn_no in range(1, self.max_turns + 1):
                 if self.stopped.is_set():
                     return self._outcome("stopped", "halted by the human", turn_no, t_start)
                 _prune_images(messages)
-                turn = self.brain.turn(self.system, messages, self.tools, self.console.say, self.cancel)
-                self._log("model", turn=turn_no, first_token_ms=turn.first_token_ms, ms=round(turn.total_ms, 1),
-                          cancelled=turn.cancelled, usage=turn.usage)
+                turn = self.brain.turn(self.system, messages, self.tools, self._text, self.cancel)
+                self._log("model", turn=turn_no, model=turn.model, first_token_ms=turn.first_token_ms,
+                          ms=round(turn.total_ms, 1), cancelled=turn.cancelled, usage=turn.usage,
+                          tool_calls=sum(1 for b in turn.content if b.get("type") == "tool_use"))
                 if self.stopped.is_set():
                     return self._outcome("stopped", "halted by the human", turn_no, t_start)
                 if turn.cancelled:
                     # Steering arrived mid-stream: drop the stale turn, deliver the new instruction.
+                    self._escalate("new instruction")
                     messages.append({"role": "user", "content": [{"type": "text", "text": self._drain_steer()}]})
                     _merge_user_turns(messages)
                     self.cancel.clear()
@@ -426,7 +580,7 @@ class Session:
                             continue
                         ok, notes = self._run_checks(use["input"].get("checks", []))
                         summary = use["input"].get("summary", "")
-                        self._log("finish", ok=ok, notes=notes)
+                        self._log("finish", ok=ok, notes=notes, summary=summary)
                         if ok or self.allow_unverified:
                             self.console.say(f"\n[done{' (verified)' if ok else ' (UNVERIFIED)'}] {summary}\n")
                             for n in notes:
@@ -438,10 +592,11 @@ class Session:
                     elif name == "give_up":
                         reason = use["input"].get("reason", "")
                         self.console.say(f"\n[gave up] {reason}\n")
+                        self._log("give_up", reason=reason)
                         results.append({"type": "tool_result", "tool_use_id": use["id"], "content": "acknowledged"})
                         outcome = self._outcome("gave_up", reason, turn_no, t_start)
                     elif name == "ask_user":
-                        ans = self.ask(f"\n[question] {use['input'].get('question', '')}\n> ")
+                        ans = self.ask(f"\n[question] {use['input'].get('question', '')}\n> ", kind="question")
                         results.append({"type": "tool_result", "tool_use_id": use["id"], "content": ans or "(no answer)"})
                     else:
                         results.append(self._run_tool(use))
@@ -454,10 +609,13 @@ class Session:
                 if steer:
                     user_content.append({"type": "text", "text": steer})
                     self.cancel.clear()
+                    self._escalate("new instruction")
                 messages.append({"role": "user", "content": user_content})
             return self._outcome("turn_limit", f"hit {self.max_turns} turns", self.max_turns, t_start)
         finally:
             self.running.clear()
+            if self.state != "stopped":
+                self._set_state("idle")
 
     def _drain_steer(self) -> str:
         items = []
@@ -476,9 +634,38 @@ class Session:
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+def _slim(e: Any) -> Any:
+    if not isinstance(e, dict):
+        return e
+    out = {k: e[k] for k in ("role", "name") if k in e}
+    if e.get("enabled") is False:
+        out["enabled"] = False
+    for k in ("value", "text"):
+        if e.get(k):
+            out[k] = str(e[k])[:120]
+    return out
+
+
+def _count(changes: dict | None) -> dict | None:
+    if changes is None:
+        return None
+    return {k: len(v) for k, v in changes.items()}
+
+
 def _skip(uid: str) -> dict:
     return {"type": "tool_result", "tool_use_id": uid, "is_error": True,
             "content": [{"type": "text", "text": "skipped: the human interrupted"}]}
+
+
+def _existence_only(c: dict) -> bool:
+    a = c.get("arguments") or {}
+    if c.get("tool") == "ghost_assert":
+        return a.get("predicate") == "element-exists"
+    if c.get("tool") in ("ghost_find", "ghost_tab_find"):
+        return True
+    if c.get("tool") == "ghost_wait":
+        return a.get("for") == "element" and a.get("appears", True) is not False
+    return False
 
 
 def _check_passed(r: ToolResult) -> bool:

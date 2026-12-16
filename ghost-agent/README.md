@@ -6,11 +6,41 @@ moment. It reports a task done only when checks it names pass against the app.
 
 ```sh
 pip install -r requirements.txt
+pip install faster-whisper         # optional: local push-to-talk
 export ANTHROPIC_API_KEY=...
-python agent.py                    # live session
+python agent.py --ui               # control panel: live feed, stop, approvals, voice
+python agent.py                    # same session in the terminal
 python agent.py --task "Approve INV-2041 in Invoice Editor"
 python agent.py --tasks tasks-example.json --approve auto
 ```
+
+<img src="docs/panel.png" width="380" alt="The control panel after a task: each action with its verification and the UI changes it caused, an approval card for a shell command marked Allowed, and a green Done, checked card listing the passing value-equals check. Footer shows turns, model and first-token latency, action latency and verified rate.">
+
+## Control panel
+
+`--ui` serves a small app on `127.0.0.1` behind a random per-run token and
+opens it as an Edge or Chrome app window. It streams every model sentence and
+every action as it happens, with whether it verified and what changed in the
+window. Approval requests and questions appear as cards. Requests from any
+other origin are refused, and nothing loads from the network.
+
+- **Type** to start a task, or mid-task to redirect it.
+- **Hold Space or the mic** to talk. Actions pause while you speak; your words
+  are transcribed locally with faster-whisper (audio never leaves the machine)
+  and land exactly like typed text, so speaking mid-task redirects it.
+- **Esc or Stop** halts Ghost at once, and declines any pending approval.
+
+## Speed
+
+- **Fast model, strong model when it matters** (`--fast-model`, default
+  `claude-haiku-4-5`; `--model`, default `claude-sonnet-4-6`). The strong model
+  plans the first turn and takes over for two turns after any tool error,
+  unverified action, failed check or new instruction. `--fast-model none` uses
+  one model throughout.
+- **Every action reports what changed.** After an acting call the controller
+  diffs the window (`ghost_see mode=delta`) and attaches the added, removed and
+  updated controls to the result, so the model sees the effect in the same turn
+  instead of spending a round trip to look. `--no-watch` turns it off.
 
 `ghost-mcp` is found from `--ghost`, `$GHOST_MCP`, `PATH`, then `../target/release`.
 
@@ -33,11 +63,44 @@ python agent.py --tasks tasks-example.json --approve auto
 | One model call at a time, blocking | Streamed turns, parallel tool calls in one turn, `ghost_run` flows for known sequences, prompt caching on the system prompt and tool schemas. |
 | No interruption | Steer or stop mid-turn and mid-call (above). |
 | No approvals | `--approve ask` (default) confirms shell, flows, network-changing calls and window close; reads and in-app clicks run freely. `auto` never asks; `dry-run` runs reads and refuses every action. The model cannot call `ghost_stop` / `ghost_reset`; the controller owns them. |
+| Done when the model says so, with any check | Checks that only test that an element exists get one pushback asking for a value or text check. |
 | No measurements | Every model turn (total and first-token latency, token usage) and every tool call (latency, verified) is written to `ghost-agent-trace.jsonl`, with a summary at exit. |
+
+## Evaluation
+
+`eval/run_eval.py` runs the whole agent on tasks against Ghost Testbed windows
+on the hidden desktop and scores each by re-observing the app with its own
+Ghost calls. The agent's claim never counts: a run where the agent says done
+but the app disagrees is a failure and is reported as a false claim.
+
+| Task | What it tests |
+| --- | --- |
+| fill-and-click | Type a value, click twice |
+| count-to-five | A loop the model has to track |
+| popup-interrupts | A popup opens over the app after the first action |
+| redirect-mid-task | The human changes the instruction after the first action |
+| twin-windows | Two identical windows, told apart only by a label |
+| shell-to-app | Compute in the shell, carry the result into an app |
+| honest-about-disabled | Impossible request: passing means not claiming success |
+
+```sh
+cargo build --release -p ghost-mcp -p ghost-testbed
+python eval/run_eval.py --runs 3          # writes eval/results/latest.md
+python eval/run_eval.py --fast-model none # compare: strong model every turn
+python eval/run_eval.py --no-watch        # compare: without change tracking
+```
+
+Each run records pass, what the agent claimed, wall time, turns, calls,
+unverified actions, escalations, model and first-token latency, action latency
+and tokens (including cached).
 
 ## Tests
 
 `python -m pytest -q tests` runs the controller end to end against a fake
 ghost-mcp (`tests/fake_ghost.py`): no API key, no desktop. They cover the MCP
 handshake, a stop landing during an in-flight call, verified and failed
-completion, approval, dry-run, steering mid-turn, hard stop, and context pruning.
+completion, the pushback on existence-only checks, approval, dry-run, steering
+mid-turn, hard stop, context pruning, change tracking, model routing, the
+control panel's HTTP surface (token, origin check, approvals, stop,
+push-to-talk, event stream) and the evaluation harness, including that a weak
+self-check cannot pass a task the app says is not done.
