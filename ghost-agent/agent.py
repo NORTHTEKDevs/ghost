@@ -121,6 +121,7 @@ def main() -> int:
     session = Session(ghost, brain, console, policy_mode="dry-run" if args.dry_run else args.approve,
                       toolset=args.toolset, max_turns=args.max_turns, trace_path=args.trace,
                       allow_unverified=args.allow_unverified, watch=not args.no_watch)
+    session.models = "mock" if args.mock else describe_models(args)
     panel = None
     if args.ui:
         import voice

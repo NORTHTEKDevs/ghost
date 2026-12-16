@@ -14,7 +14,7 @@ python agent.py --task "Approve INV-2041 in Invoice Editor"
 python agent.py --tasks tasks-example.json --approve auto
 ```
 
-<img src="docs/panel.png" width="380" alt="The control panel after a task: each action with its verification and the UI changes it caused, an approval card for a shell command marked Allowed, and a green Done, checked card listing the passing value-equals check. Footer shows turns, model and first-token latency, action latency and verified rate.">
+<img src="docs/panel.png" width="440" alt="Light theme, mid-task: a collapsible Working timeline shows narration and each step in plain language with Verified or No change badges, followed by an Allow this step? card for a shell command."> <img src="docs/panel-dark.png" width="440" alt="Dark theme, after the task: the timeline collapsed to Worked for 1.6 s, the approval reduced to one line, and a Done and checked in the app result with its passing check.">
 
 ## Control panel
 

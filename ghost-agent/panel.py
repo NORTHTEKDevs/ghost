@@ -154,7 +154,8 @@ class Panel:
     def status(self) -> dict:
         s = self.session
         return {"state": s.state, "voice": self.transcriber is not None, "approve": s.policy.mode,
-                "tools": len(s.tools)}
+                "tools": len(s.tools), "models": getattr(s, "models", ""),
+                "server": getattr(s.ghost, "server_info", {}).get("version", "")}
 
     def _broadcast(self, kind: str, row: dict) -> None:
         row = {**row, "kind": kind}
