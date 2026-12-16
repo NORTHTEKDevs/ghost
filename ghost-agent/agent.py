@@ -105,6 +105,8 @@ def main() -> int:
     p.add_argument("--speed", choices=["fast", "careful"],
                    help="fast: quick model for routine turns; careful: the strong model takes every turn")
     p.add_argument("--instructions", help="Standing instructions added to every task (saved for next time)")
+    p.add_argument("--no-replay", action="store_true",
+                   help="Always use the model, even for a task that has a saved verified recipe")
     p.add_argument("--no-overlay", action="store_true", help="Do not draw pointing rings on the screen")
     p.add_argument("--no-global-stop", action="store_true", help="Do not install the system-wide double-Esc stop")
     p.add_argument("--no-watch", action="store_true", help="Do not attach UI changes to each action result")
@@ -139,11 +141,13 @@ def main() -> int:
         prefs["instructions"] = args.instructions
         saved.save(prefs)
     overlay = None if args.no_overlay else make_overlay()
+    from recipes import Recipes
     console = Console()
     session = Session(ghost, brain, console, policy_mode="dry-run" if args.dry_run else args.approve,
                       toolset=args.toolset, max_turns=args.max_turns, trace_path=args.trace,
                       allow_unverified=args.allow_unverified, watch=not args.no_watch, overlay=overlay,
-                      mode=prefs["mode"], speed=prefs["speed"], instructions=prefs["instructions"])
+                      mode=prefs["mode"], speed=prefs["speed"], instructions=prefs["instructions"],
+                      recipes=Recipes(), replay=not args.no_replay)
     if not args.no_global_stop:
         from hotkey import start_global_stop
 

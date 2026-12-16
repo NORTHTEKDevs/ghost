@@ -15,6 +15,7 @@ import secrets
 import shutil
 import subprocess
 import threading
+import time
 import webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,8 @@ class Panel:
         self.recent: deque = deque(maxlen=600)
         self.subs: list[queue.Queue] = []
         self.lock = threading.Lock()
+        self._early: str | None = None  # task started from a partial transcript of the current utterance
+        self._partial_busy = threading.Lock()
         session.listeners.append(self._broadcast)
         panel = self
 
@@ -141,8 +144,12 @@ class Panel:
                     return self._json(200, {"ok": True})
                 if path == "/hold":  # mic pressed: pause actions while the human talks
                     on = json.loads(body or b"{}").get("on", True)
+                    if on:
+                        panel._early = None
                     (panel.session.pause if on else panel.session.resume)()
                     return self._json(200, {"ok": True})
+                if path == "/voice" and parse_qs(urlparse(self.path).query).get("partial"):
+                    return self._json(200, panel.partial(body, self.headers.get("Content-Type", "audio/webm")))
                 if path == "/voice":
                     if panel.transcriber is None:
                         panel.session.resume()
@@ -152,10 +159,7 @@ class Panel:
                     except Exception as e:
                         panel.session.resume()
                         return self._json(500, {"error": str(e)})
-                    if text:
-                        panel.session.console.lines.put(text)
-                        panel.session._log("heard", text=text)
-                    panel.session.resume()
+                    panel.finish_utterance(text)
                     return self._json(200, {"text": text})
                 return self._json(404, {"error": "not found"})
 
@@ -163,6 +167,48 @@ class Panel:
         self.httpd.daemon_threads = True
         self.url = f"http://{host}:{self.httpd.server_address[1]}/?t={self.token}"
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    # -- look while you talk --------------------------------------------------
+    EARLY_WORDS = 4
+
+    def partial(self, audio: bytes, ctype: str) -> dict:
+        """Transcribe the utterance so far. Once it is long enough, start the task
+        while the human is still talking: the model reads the screen and plans,
+        and every action stays held until they let go."""
+        if self.transcriber is None or not self._partial_busy.acquire(blocking=False):
+            return {"text": None}
+        try:
+            text = self.transcriber.transcribe(audio, ctype)
+        except Exception:
+            return {"text": None}
+        finally:
+            self._partial_busy.release()
+        s = self.session
+        started = False
+        if (text and self._early is None and len(text.split()) >= self.EARLY_WORDS
+                and s.state == "idle" and not s.unpaused.is_set()):
+            self._early = text
+            s._log("heard", text=text, partial=True)
+            s.console.lines.put(text)
+            started = True
+        return {"text": text, "started": started}
+
+    def finish_utterance(self, text: str) -> None:
+        s = self.session
+        early, self._early = self._early, None
+        if early is not None:
+            for _ in range(100):  # the early task may still be starting
+                if s.running.is_set():
+                    break
+                time.sleep(0.02)
+        if text:
+            s._log("heard", text=text)
+            if early is not None and s.running.is_set():
+                if _norm(text) != _norm(early):
+                    s.redirect(text, source="voice")  # before resume, so no held action runs on the partial plan
+            else:
+                s.console.lines.put(text)
+        s.resume()
 
     def status(self) -> dict:
         s = self.session
@@ -202,3 +248,7 @@ class Panel:
 
     def close(self) -> None:
         self.httpd.shutdown()
+
+
+def _norm(t: str) -> str:
+    return " ".join("".join(c for c in t.lower() if c.isalnum() or c.isspace()).split())

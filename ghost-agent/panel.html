@@ -158,7 +158,8 @@
   .composer.voice textarea { display: none; }
   .composer.voice .listening { display: flex; }
   .composer.voice { border-color: var(--text-3); }
-  #wave { height: 26px; flex: 1; }
+  #wave { height: 26px; flex: 1; min-width: 60px; }
+  #heardText { flex: 0 1 auto; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #mic.live { background: var(--bad); color: #fff; }
   .composer { grid-template-columns: 1fr; padding: 10px 10px 8px 18px; gap: 4px; }
   .bar { display: flex; align-items: center; gap: 6px; margin-left: -8px; }
@@ -274,7 +275,7 @@
     <div>
       <label for="input" class="sr">Instruction</label>
       <textarea id="input" rows="1" placeholder="Tell Ghost what to do"></textarea>
-      <div class="listening" aria-live="assertive"><canvas id="wave" aria-hidden="true"></canvas><span>Listening</span></div>
+      <div class="listening" aria-live="assertive"><canvas id="wave" aria-hidden="true"></canvas><span id="heardText">Listening</span></div>
     </div>
     <div class="bar">
       <div class="seg" role="radiogroup" aria-label="Mode" id="modeSeg">
@@ -311,7 +312,7 @@ const stats = { model: [], first: [], tool: [], verified: 0, unverified: 0, turn
 
 /* ---------- helpers ---------- */
 function api(path, body, type) {
-  return fetch(path + "?t=" + encodeURIComponent(T), {
+  return fetch(path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(T), {
     method: "POST", headers: { "Content-Type": type || "application/json", "X-Ghost-Token": T },
     body: type ? body : JSON.stringify(body || {}),
   });
@@ -447,7 +448,9 @@ const on = {
   state(d) { setState(d.state); },
   task_start(d) {
     closeGroup(true); say = null; taskStart = performance.now(); taskSteps = 0; stats.tasks++; taskMode = d.mode || "do";
-    add(h("div", { class: "you" }, d.mode === "guide" ? h("div", { class: "tag" }, icon("target", 12), "Show me") : null, d.task)); renderPerf();
+    savedRecipe = false;
+    const t = h("span", null, d.task);
+    lastYou = add(h("div", { class: "you" }, d.mode === "guide" ? h("div", { class: "tag" }, icon("target", 12), "Show me") : null, t)); lastYou._text = t; renderPerf();
   },
   text(d) {
     const g = ensureGroup();
@@ -486,7 +489,23 @@ const on = {
     stats.tool.push(d.ms); renderPerf();
   },
   escalate(d) { const g = ensureGroup(); say = null; add(h("div", { class: "sys" }, icon("gauge", 13), "Switched to the stronger model: " + d.reason), g._list); },
-  steer(d) { closeGroup(false); say = null; add(h("div", { class: "you" }, h("small", null, "Redirected"), d.text)); },
+  steer(d) {
+    if (d.source === "voice" && lastYou) { lastYou._text.textContent = d.text; return; }  // the rest of the sentence you were saying
+    closeGroup(false); say = null; add(h("div", { class: "you" }, h("small", null, "Redirected"), d.text));
+  },
+  replay_start(d) {
+    const g = ensureGroup(); g._label.textContent = "Replaying what worked last time";
+    add(h("div", { class: "sys" }, icon("flow", 13), `${d.steps} step${d.steps === 1 ? "" : "s"} from last time, no model needed`), g._list);
+  },
+  replay_end(d) {
+    if (d.ok) return;
+    if (d.reason === "stopped") return;
+    const g = ensureGroup(); g._label.textContent = "Working"; g._label.className = "shimmer";
+    add(h("div", { class: "sys" }, icon("alert", 13), d.reason === "redirected" ? "Replay interrupted, so Ghost is following your new instruction"
+        : d.reason === "checks failed" ? "The replay ran but the result was different this time, so Ghost is taking over"
+        : `Step ${d.at} of the replay failed, so Ghost is taking over from here`), g._list);
+  },
+  recipe_saved() { savedRecipe = true; },
   heard(d) { if (state !== "working") return; },
   ask(d) {
     say = null;
@@ -514,7 +533,7 @@ const on = {
     const ul = h("ul", null, (d.notes || []).map((n) => h("li", null, icon(/: PASS/.test(n) ? "check" : "x", 14), q(n.replace(/^ghost_/, ""), 200))));
     const n = (d.notes || []).length;
     add(h("div", { class: "result" },
-      h("div", { class: "verdict ok" }, icon("checkc", 16), taskMode === "guide" ? "You did it, checked in the app" : "Done and checked in the app"),
+      h("div", { class: "verdict ok" }, icon("checkc", 16), taskMode === "guide" ? "You did it, checked in the app" : d.replayed ? "Done the same way as last time, checked in the app" : "Done and checked in the app"),
       d.summary ? h("div", { class: "body" }, d.summary) : null,
       n ? h("details", { class: "checks" }, h("summary", null, `${n} check${n === 1 ? "" : "s"} passed`, icon("chev", 12)), ul) : null));
     renderPerf();
@@ -530,7 +549,9 @@ const on = {
   task_end(d) {
     closeGroup(true);
     const label = { verified: "", unverified: "Not verified · ", turn_limit: "Ran out of turns · ", gave_up: "", stopped: "" }[d.status] ?? "";
-    add(h("div", { class: "foot" }, `${label}${d.seconds} s · ${d.turns} turn${d.turns === 1 ? "" : "s"} · ${taskSteps} step${taskSteps === 1 ? "" : "s"}`));
+    const turns = d.replayed ? "no model turns" : `${d.turns} turn${d.turns === 1 ? "" : "s"}`;
+    const saved = savedRecipe && d.status === "verified" ? " · Saved, so asking again replays it" : "";
+    add(h("div", { class: "foot" }, `${label}${d.seconds} s · ${turns} · ${taskSteps} step${taskSteps === 1 ? "" : "s"}${saved}`));
   },
   pause() {}, resume() {},
 };
@@ -543,7 +564,7 @@ function resolveAsk(text, ic) {
 function answer(t) { api("/input", { text: t }); resolveAsk(t === "y" ? "Allowed" : "Denied", t === "y" ? "check" : "x"); }
 
 /* ---------- settings ---------- */
-let mode = "do", speed = "fast", taskMode = "do";
+let mode = "do", speed = "fast", taskMode = "do", lastYou = null, savedRecipe = false;
 function applySettings(d) {
   if (d.mode) mode = d.mode; if (d.speed) speed = d.speed;
   if (typeof d.instructions === "string" && document.activeElement !== $("instr")) $("instr").value = d.instructions;
@@ -643,7 +664,17 @@ async function talk(down) {
       $("composer").classList.add("voice"); $("mic").classList.add("live"); drawWave(an);
       const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/mp4";
       rec = new MediaRecorder(stream, { mimeType: type }); chunks = [];
-      rec.ondataavailable = (e) => chunks.push(e.data);
+      let inflight = false; const t0 = performance.now();
+      rec.ondataavailable = async (e) => {
+        chunks.push(e.data);
+        if (inflight || rec?.state !== "recording" || performance.now() - t0 < 1200) return;
+        inflight = true;  // look while you talk: the server may start the task from what it has heard so far
+        try {
+          const b = new Blob(chunks, { type: rec.mimeType });
+          const r = await api("/voice?partial=1", b, b.type.split(";")[0]); const j = await r.json().catch(() => ({}));
+          if (j.text && rec?.state === "recording") $("heardText").textContent = j.text;
+        } finally { inflight = false; }
+      };
       rec.onstop = async () => {
         cancelAnimationFrame(raf); actx?.close(); stream.getTracks().forEach((t) => t.stop());
         $("composer").classList.remove("voice"); $("mic").classList.remove("live");
@@ -652,7 +683,7 @@ async function talk(down) {
         const r = await api("/voice", blob, blob.type.split(";")[0]); const j = await r.json().catch(() => ({}));
         if (j.error) add(h("div", { class: "sys" }, icon("alert", 13), "Voice: " + j.error));
       };
-      rec.start();
+      $("heardText").textContent = "Listening"; rec.start(1000);
     } catch (err) { add(h("div", { class: "sys" }, icon("alert", 13), "Microphone unavailable: " + err.message)); }
   } else if (rec && rec.state === "recording") rec.stop();
 }

@@ -300,7 +300,8 @@ class Session:
     def __init__(self, ghost: GhostMCP, brain: Brain, console: Console, *, policy_mode: str = "ask",
                  toolset: str = "core", max_turns: int = 40, trace_path: str | None = None,
                  allow_unverified: bool = False, watch: bool = True, overlay: Any = None,
-                 mode: str = "do", speed: str = "fast", instructions: str = ""):
+                 mode: str = "do", speed: str = "fast", instructions: str = "",
+                 recipes: Any = None, replay: bool = True, memory_tasks: int = 6):
         self.ghost = ghost
         self.brain = brain
         self.console = console
@@ -326,6 +327,12 @@ class Session:
         self.toolset = toolset
         self.mode, self.speed, self.instructions = "do", "fast", ""
         self._active_mode = "do"
+        self.recipes, self.replay = recipes, replay  # verified tasks replayed without the model
+        self.history: list[dict] = []  # earlier tasks this session, for follow-ups
+        self.memory_tasks = memory_tasks
+        self._task = ""
+        self._steps: list[dict] = []  # actions that worked this task, in order
+        self._steered = False
 
         ann = {t["name"]: t.get("annotations", {}) for t in ghost.tools}
         self.policy = Policy(mode=policy_mode, annotations=ann)
@@ -430,14 +437,22 @@ class Session:
                 elif line.strip().lower() in ("/stop", "stop"):
                     self.interrupt(hard=True)
                 elif line.strip():
-                    self.steer.put(line.strip())
-                    self.cancel.set()  # abandon the stale plan now, not after the turn
-                    self.console.say(f"\n[steer] {line.strip()}\n")
-                    self._log("steer", text=line.strip())
+                    self.redirect(line.strip())
             else:
                 self.idle_lines.put(line)
             if line is None:
                 return
+
+    def redirect(self, text: str, source: str = "typed") -> None:
+        """A new instruction mid-task: drop the stale plan now, not after the turn."""
+        self.steer.put(text)
+        if source == "voice":
+            self._task = text  # the finished sentence is the task (memory and recipes use it)
+        else:
+            self._steered = True
+        self.cancel.set()
+        self.console.say(f"\n[steer] {text}\n")
+        self._log("steer", text=text, source=source)
 
     def ask(self, prompt: str, kind: str = "question", **detail: Any) -> str | None:
         self.awaiting.set()
@@ -493,7 +508,8 @@ class Session:
 
     def _run_tool(self, use: dict) -> dict:
         name, args, uid = use["name"], use.get("input", {}) or {}, use["id"]
-        self.unpaused.wait(timeout=30)  # push-to-talk holds actions, never forever
+        if not self.policy.read_only(name):
+            self.unpaused.wait(timeout=30)  # push-to-talk holds actions (looking goes on), never forever
         if self.stopped.is_set() or self.cancel.is_set():
             return {"type": "tool_result", "tool_use_id": uid, "is_error": True,
                     "content": [{"type": "text", "text": "skipped: the human interrupted before this ran"}]}
@@ -527,6 +543,8 @@ class Session:
         self.console.say(f"  [{name}] {'ok' if r.ok else 'error'}{flag} {ms:.0f}ms\n")
         self._log("tool", id=uid, name=name, args=args, ok=r.ok, verified=r.verified, ms=round(ms, 1),
                   error=None if r.ok else r.text[:300], changes=_count(changes))
+        if r.ok and (not self.policy.read_only(name) or name in ("ghost_wait", "ghost_tab_wait_for")):
+            self._steps.append({"name": name, "args": args})
         if not r.ok:
             self._escalate(f"{name} failed")
         elif r.verified is False:
@@ -634,6 +652,50 @@ class Session:
         return passed, notes
 
     # -- the task loop ------------------------------------------------------
+    def _memory_note(self) -> str:
+        """Earlier tasks this session, so "now do the same for INV-2042" has a referent."""
+        if not self.history:
+            return ""
+        rows = [f"- {h['task']} -> {h['status']}: {h['summary']}" + (f" (window: {h['window']})" if h.get("window") else "")
+                for h in self.history[-self.memory_tasks:]]
+        return "Earlier in this session (most recent last). Use it to resolve follow-ups like \"do the same for\" " \
+               "or \"undo that\"; the app may have changed since:\n" + "\n".join(rows)
+
+    def _replay(self, task: str, rec: dict) -> tuple[bool, str]:
+        """Run a saved recipe without the model. Returns (verified, note for the model if not)."""
+        steps = rec["steps"]
+        self._log("replay_start", steps=len(steps), seconds_before=rec.get("seconds"), replays=rec.get("replays", 0))
+        self.console.say(f"\n[replay] {len(steps)} steps that worked last time\n")
+        for i, st in enumerate(steps, 1):
+            res = self._run_tool({"id": f"rp{i}", "name": st["name"], "input": dict(st.get("args") or {})})
+            if self.stopped.is_set():
+                self._log("replay_end", ok=False, reason="stopped")
+                return False, ""
+            if res.get("is_error"):
+                why = res["content"][0]["text"][:400] if res.get("content") else "error"
+                if self.cancel.is_set():
+                    self._log("replay_end", ok=False, reason="redirected", at=i)
+                    return False, f"Ghost had started replaying the {len(steps)} steps that worked for this task " \
+                                  f"before and was interrupted after step {i - 1}. Look at the app before acting."
+                self._log("replay_end", ok=False, reason="step failed", at=i)
+                return False, f"Ghost replayed the steps that worked for this task last time; step {i} " \
+                              f"({st['name']} {json.dumps(st.get('args'))[:200]}) failed: {why}. Steps before it ran. " \
+                              "The app may be partly done: look before acting, then finish the task."
+        self._weak_ok = True  # these checks already proved this task once
+        ok, notes = self._run_checks(rec["checks"])
+        self._weak_ok = False
+        if ok:
+            summary = rec.get("summary") or "Done the same way as last time."
+            self._log("finish", ok=True, notes=notes, summary=summary, replayed=True)
+            self._log("replay_end", ok=True)
+            self.console.say(f"\n[done (verified, replayed)] {summary}\n")
+            if self.recipes:
+                self.recipes.bump(task)
+            return True, summary
+        self._log("replay_end", ok=False, reason="checks failed")
+        return False, "Ghost replayed every step that worked for this task last time, but the checks did not pass:\n" \
+                      + "\n".join(notes) + "\nLook at the app and finish the task."
+
     def _context_note(self) -> str:
         """Cheap grounding for turn one: where the human is and what is open."""
         parts = []
@@ -653,6 +715,7 @@ class Session:
         self._seqs.clear()
         self._last_window = None
         self._weak_ok = False
+        self._task, self._steps, self._steered = task, [], False
         if hasattr(self.brain, "new_task"):
             self.brain.new_task()
         while not self.steer.empty():
@@ -662,12 +725,25 @@ class Session:
         except Exception:
             pass
 
-        messages: list[dict] = [{"role": "user", "content": [
-            {"type": "text", "text": f"TASK: {task}\n\nCurrent desktop:\n{self._context_note()}"}]}]
+        memory = self._memory_note()
         self._log("task_start", task=task, mode=self._active_mode, speed=self.speed)
         self.running.set()
         self._set_state("working")
         try:
+            replay_note = ""
+            rec = self.recipes.get(task) if (self.recipes is not None and self.replay and self._active_mode == "do") else None
+            if rec:
+                done, replay_note = self._replay(task, rec)
+                if done:
+                    return self._outcome("verified", replay_note, 0, t_start, replayed=True)
+                if self.stopped.is_set():
+                    return self._outcome("stopped", "halted by the human", 0, t_start)
+                self.cancel.clear()
+                replay_note = "\n\n" + replay_note if replay_note else ""
+            first = f"TASK: {task}{replay_note}\n\n" + (memory + "\n\n" if memory else "") + \
+                    f"Current desktop:\n{self._context_note()}"
+            steer = self._drain_steer()
+            messages: list[dict] = [{"role": "user", "content": [{"type": "text", "text": first + ("\n\n" + steer if steer else "")}]}]
             for turn_no in range(1, self.max_turns + 1):
                 if self.stopped.is_set():
                     return self._outcome("stopped", "halted by the human", turn_no, t_start)
@@ -708,6 +784,8 @@ class Session:
                             self.console.say(f"\n[done{' (verified)' if ok else ' (UNVERIFIED)'}] {summary}\n")
                             for n in notes:
                                 self.console.say(f"   {n[:160]}\n")
+                            if ok:
+                                self._save_recipe(use["input"].get("checks", []), summary, t_start)
                             outcome = self._outcome("verified" if ok else "unverified", summary, turn_no, t_start)
                         results.append({"type": "tool_result", "tool_use_id": use["id"], "is_error": not ok,
                                         "content": [{"type": "text", "text": "\n".join(notes) +
@@ -755,9 +833,17 @@ class Session:
             return ""
         return "NEW INSTRUCTION FROM THE HUMAN (replaces your plan from here): " + " / ".join(items)
 
-    def _outcome(self, status: str, summary: str, turns: int, t_start: float) -> TaskOutcome:
+    def _save_recipe(self, checks: list[dict], summary: str, t_start: float) -> None:
+        if self.recipes is None or self._active_mode != "do" or self._steered or not self._steps:
+            return
+        rec = self.recipes.put(self._task, self._steps, checks, round(time.perf_counter() - t_start, 2), summary)
+        if rec:
+            self._log("recipe_saved", steps=len(rec["steps"]))
+
+    def _outcome(self, status: str, summary: str, turns: int, t_start: float, replayed: bool = False) -> TaskOutcome:
         o = TaskOutcome(status, summary, turns, round(time.perf_counter() - t_start, 2))
-        self._log("task_end", status=status, summary=summary, turns=turns, seconds=o.seconds)
+        self.history.append({"task": self._task, "status": status, "summary": summary[:300], "window": self._last_window})
+        self._log("task_end", status=status, summary=summary, turns=turns, seconds=o.seconds, replayed=replayed)
         return o
 
 
