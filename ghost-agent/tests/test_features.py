@@ -145,3 +145,15 @@ def test_panel_settings_endpoint_validates_and_persists(ghost):
         assert st["mode"] == "guide" and st["overlay"] is False and "routed" in st
     finally:
         p.close()
+
+
+def test_context_note_skips_tools_the_server_does_not_offer(ghost):
+    """Linux ghost-mcp has no ghost_session_state; the agent must not call it there."""
+    s, _, _, _ = make(ghost, [[use(1, "give_up", {"reason": "x"})]])
+    ghost.tools = [t for t in ghost.tools if t["name"] != "ghost_session_state"]
+    called = []
+    real = ghost.call
+    ghost.call = lambda name, args=None, timeout=None: (called.append(name), real(name, args, timeout=timeout))[1]
+    note = s._context_note()
+    assert "ghost_session_state" not in called and "ghost_window" in called
+    assert "ghost_session_state" not in note

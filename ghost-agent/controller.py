@@ -721,7 +721,10 @@ class Session:
     def _context_note(self) -> str:
         """Cheap grounding for turn one: where the human is and what is open."""
         parts = []
+        offered = {t.get("name") for t in self.ghost.tools}
         for name, args in (("ghost_session_state", {}), ("ghost_window", {"op": "list"})):
+            if offered and name not in offered:  # e.g. Linux has no ghost_session_state
+                continue
             try:
                 r = self.ghost.call(name, args, timeout=15)
                 parts.append(f"{name}: {r.text[:4000]}")

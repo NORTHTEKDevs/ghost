@@ -74,7 +74,11 @@ jobs:
         env:
           GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
           XDG_SESSION_TYPE: x11
-        run: dbus-run-session -- xvfb-run -a python ghost-agent/tests/smoke_real_ghost.py
+          DISPLAY: ":99"
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 &
+          sleep 2
+          dbus-run-session -- python ghost-agent/tests/smoke_real_ghost.py
 
   real-server-windows:
     runs-on: windows-latest

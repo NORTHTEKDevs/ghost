@@ -24,7 +24,7 @@ from controller import CORE_TOOLS, Console, ScriptedBrain, Session  # noqa: E402
 from ghost_mcp import GhostMCP, find_ghost_exe  # noqa: E402
 
 NEEDED = {"ghost_see", "ghost_act", "ghost_find", "ghost_key", "ghost_assert", "ghost_wait",
-          "ghost_window", "ghost_session_state", "ghost_stop", "ghost_reset"}
+          "ghost_window", "ghost_stop", "ghost_reset"}
 
 
 def check(cond: bool, what: str) -> None:
@@ -45,8 +45,8 @@ def main() -> None:
         absent = sorted(CORE_TOOLS - names)
         print(f"note core tools this build does not offer (the agent skips them): {absent or 'none'}")
 
-        r = g.call("ghost_session_state", {}, timeout=30)
-        check(r.ok, "ghost_session_state answers")
+        if "ghost_session_state" in names:  # Windows and macOS; Linux does not offer it
+            check(g.call("ghost_session_state", {}, timeout=30).ok, "ghost_session_state answers")
         g.call("ghost_stop", {"scope": "process"}, timeout=30)
         r = g.call("ghost_reset", {"scope": "process"}, timeout=30)
         check(r.ok, "ghost_stop then ghost_reset")
