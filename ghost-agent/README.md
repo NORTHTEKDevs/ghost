@@ -37,6 +37,34 @@ other origin are refused, and nothing loads from the network.
   **custom instructions** added to every task. All three are saved in
   `~/.ghost-agent/settings.json` and take effect from the next task.
 
+## Asking again is instant
+
+When a task finishes with its checks passing, the actions that worked (in
+order, read-only looks and failed calls left out) and the checks that proved
+it are saved as a recipe in `~/.ghost-agent/recipes.json`. Ask for the same
+task again (case and punctuation do not matter) and Ghost replays those
+actions directly, with no model call, then runs the same checks. If a step
+fails or a check does not pass, the model takes over from wherever the app is
+now and is told what the replay did. Approvals still apply to replayed steps,
+and a task you redirected midway is not saved. `--no-replay` always uses the
+model. The evaluation harness never replays, so its numbers measure the model.
+
+Recipes hold the arguments Ghost was called with, including text it typed.
+They stay on this machine; delete the file to forget them.
+
+<img src="docs/panel-replay.png" width="440" alt="The same invoice task asked twice. The first run takes three model turns and is saved; the second shows 1 step from last time, no model needed, then Done the same way as last time, checked in the app, with no model turns.">
+
+## Follow-ups and talking
+
+- Each task starts with a short list of earlier tasks this session and how
+  they ended, so "now do the same for INV-2042" or "undo that" has a referent.
+- **Look while you talk.** While you hold the mic, the panel sends what it has
+  heard so far every second. Once that is four words or more, the task starts:
+  the model reads the screen and plans while you are still talking. Read-only
+  tools run; every action waits until you let go. Your finished sentence then
+  replaces the partial one before anything acts, so a click planned on half a
+  sentence is dropped.
+
 ## Show me
 
 Show me (`--guide`) turns Ghost into a guide instead of a doer. The model only
@@ -125,6 +153,10 @@ and tokens (including cached).
 
 ## Tests
 
+A Windows CI job runs the same suite plus real checks that the overlay opens,
+draws and clears, and that the global stop installs and ignores injected
+Escape keys.
+
 `python -m pytest -q tests` runs the controller end to end against a fake
 ghost-mcp (`tests/fake_ghost.py`): no API key, no desktop. They cover the MCP
 handshake, a stop landing during an in-flight call, verified and failed
@@ -133,6 +165,9 @@ mid-turn, hard stop, context pruning, change tracking, model routing, the
 control panel's HTTP surface (token, origin check, approvals, stop,
 push-to-talk, event stream, settings), Show me mode (actions hidden and
 refused, pointing found and drawn, a missing control reported), Careful speed,
-custom instructions in the cached prompt, the double-Esc timing (injected and
+custom instructions in the cached prompt, replay (no model call on a repeat,
+hand-over when its checks fail, approvals still asked, redirected tasks not
+saved), follow-up memory, look-while-you-talk (looking before the end of
+speech, no action on the partial plan), the double-Esc timing (injected and
 slow presses ignored), settings persistence, and the evaluation harness, including that a weak
 self-check cannot pass a task the app says is not done.
