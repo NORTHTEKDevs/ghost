@@ -42,3 +42,12 @@ jobs:
       - run: pip install pytest pyobjc-framework-Cocoa pyobjc-framework-Quartz
       - run: python -m pytest -q -rA ghost-agent/tests --ignore=ghost-agent/tests/test_macos.py
       - run: python -m pytest -v -rA ghost-agent/tests/test_macos.py
+        env:
+          GHOST_SHOT: ${{ runner.temp }}/ghost-ring.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-overlay-screenshot
+          path: ${{ runner.temp }}/ghost-ring.png
+          if-no-files-found: ignore
+          retention-days: 7

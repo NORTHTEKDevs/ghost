@@ -58,3 +58,52 @@ def test_the_stop_tap_reports_ghosts_own_escape_as_injected(helper):
     if not seen:
         pytest.skip("the tap is installed but no key events reach it (Input Monitoring is off on this runner)")
     assert all(seen), seen
+
+
+def test_double_escape_from_anyone_else_stops_the_task():
+    import threading
+
+    import hotkey
+
+    class FakeSession:
+        def __init__(self):
+            self.running = threading.Event()
+            self.running.set()
+            self.stops = 0
+
+        def interrupt(self, hard):
+            self.stops += 1
+
+    h = mac_helper.start(ghost_pids=(1,), overlay=False)  # Ghost is some other process this time
+    try:
+        s = FakeSession()
+        if not hotkey.start_global_stop(s):
+            pytest.skip(f"event tap not permitted on this machine: {h.error}")
+        _post_esc()
+        _post_esc()
+        time.sleep(0.6)
+        if s.stops == 0 and not h.info.get("stop"):
+            pytest.skip("no key events reach the tap on this runner")
+        assert s.stops == 1
+        _post_esc(tag=mac_helper.GHOST_TAG)  # Ghost's tagged keys never count
+        _post_esc(tag=mac_helper.GHOST_TAG)
+        time.sleep(0.6)
+        assert s.stops == 1
+    finally:
+        h.close()
+        mac_helper._shared = None
+
+
+def test_screenshot_of_the_ring_for_review(helper, tmp_path):
+    """Leaves a real screenshot for CI to upload; only asserts it was taken."""
+    import subprocess
+
+    if not helper.overlay_ok:
+        pytest.skip("no overlay")
+    helper.request({"op": "show", "rect": [300, 260, 420, 296], "label": "Click Approve"})
+    time.sleep(0.4)
+    out = os.environ.get("GHOST_SHOT", str(tmp_path / "ring.png"))
+    r = subprocess.run(["screencapture", "-x", out], capture_output=True, timeout=20)
+    helper.request({"op": "clear"})
+    if r.returncode != 0 or not os.path.exists(out):
+        pytest.skip(f"screencapture not permitted here: {r.stderr[:200]!r}")
