@@ -4,6 +4,10 @@ A live desktop agent on Ghost. You give it a task, it works the apps in the
 background through Ghost's MCP tools, and you can redirect or stop it at any
 moment. It reports a task done only when checks it names pass against the app.
 
+This is optional. It starts `ghost-mcp` for itself and changes nothing about
+it, so the classic setup (Ghost as an MCP server in Claude Desktop, Claude
+Code, Cursor and so on) keeps working side by side.
+
 ```sh
 pip install -r requirements.txt
 pip install faster-whisper         # optional: local push-to-talk
