@@ -1,9 +1,12 @@
 """Real Windows checks for the overlay and the global stop (run on a Windows CI runner)."""
+import os
 import sys
 import threading
 import time
 
 import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
