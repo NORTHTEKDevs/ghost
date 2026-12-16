@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import queue
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -125,11 +126,26 @@ How to work fast and correctly:
 - Batch known sequences into one ghost_run flow instead of many single calls. Call independent read-only tools in parallel in one turn.
 - Wait with ghost_wait for=element|value|navigate, never fixed sleeps.
 - Every action returns verified, and usually changes: what appeared, disappeared or changed in the window because of it. Read changes before deciding whether you need ghost_see again. verified=false means nothing visibly changed: look again before retrying, never repeat blindly.
-- Apps you launch with ghost_window op=launch start on Ghost's hidden desktop; that is expected.
+{launch_note}
 - For web work prefer ghost_browser_launch plus ghost_tab_* tools.
 - A tool call may be refused by the human or by an emergency stop. Respect it: do not try to route around a refusal.
 - If the human sends a new instruction mid-task, it replaces your current plan from that point.
 - Finish only with the finish tool and checks that prove the result in the app. Keep text replies to one short sentence per turn."""
+
+LAUNCH_NOTE = "- Apps you launch with ghost_window op=launch start on Ghost's hidden desktop; that is expected."
+# What differs on a Mac, from what Ghost's macOS engine does today (see docs/macos-report.md).
+MAC_NOTE = """THIS COMPUTER IS A MAC (macOS):
+- Shortcuts use Cmd, not Ctrl: ghost_key keys="Cmd+C", "Cmd+V", "Cmd+S", "Cmd+W", "Cmd+Q", "Cmd+Tab", "Cmd+Space". Ctrl+C in a terminal is still Ctrl+C.
+- Apps you launch open on the human's screen; there is no hidden desktop on macOS.
+- Prefer ghost_see and ghost_act (Accessibility: AXPress, AXValue). They are the paths verified on a real Mac. Keyboard and mouse events are implemented but less proven, so read their result.
+- There is no OCR and no per-window screenshot on macOS yet; ghost_screenshot captures the display.
+- Some apps (Electron, SwiftUI, games) expose few controls. If ghost_see shows little, say so instead of guessing coordinates."""
+
+
+def system_prompt(platform: str = sys.platform) -> str:
+    if platform == "darwin":
+        return SYSTEM_PROMPT.replace("{launch_note}\n", "") + "\n\n" + MAC_NOTE
+    return SYSTEM_PROMPT.replace("{launch_note}", LAUNCH_NOTE)
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +317,8 @@ class Session:
                  toolset: str = "core", max_turns: int = 40, trace_path: str | None = None,
                  allow_unverified: bool = False, watch: bool = True, overlay: Any = None,
                  mode: str = "do", speed: str = "fast", instructions: str = "",
-                 recipes: Any = None, replay: bool = True, memory_tasks: int = 6):
+                 recipes: Any = None, replay: bool = True, memory_tasks: int = 6,
+                 platform: str = sys.platform):
         self.ghost = ghost
         self.brain = brain
         self.console = console
@@ -327,6 +344,7 @@ class Session:
         self.toolset = toolset
         self.mode, self.speed, self.instructions = "do", "fast", ""
         self._active_mode = "do"
+        self.platform = platform  # the prompt says Cmd, not Ctrl, on a Mac
         self.recipes, self.replay = recipes, replay  # verified tasks replayed without the model
         self.history: list[dict] = []  # earlier tasks this session, for follow-ups
         self.memory_tasks = memory_tasks
@@ -363,7 +381,7 @@ class Session:
         return {"mode": self.mode, "speed": self.speed, "instructions": self.instructions}
 
     def _build_system(self) -> None:
-        blocks = [{"type": "text", "text": SYSTEM_PROMPT}]
+        blocks = [{"type": "text", "text": system_prompt(self.platform)}]
         if self._active_mode == "guide":
             blocks.append({"type": "text", "text": GUIDE_NOTE})
         if self.instructions:

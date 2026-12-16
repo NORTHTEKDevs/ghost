@@ -31,3 +31,14 @@ jobs:
       - run: pip install pytest
       - run: python -m pytest -q -rA ghost-agent/tests --ignore=ghost-agent/tests/test_windows.py
       - run: python -m pytest -v -rA ghost-agent/tests/test_windows.py
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest pyobjc-framework-Cocoa pyobjc-framework-Quartz
+      - run: python -m pytest -q -rA ghost-agent/tests --ignore=ghost-agent/tests/test_macos.py
+      - run: python -m pytest -v -rA ghost-agent/tests/test_macos.py

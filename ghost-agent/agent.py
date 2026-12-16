@@ -6,8 +6,8 @@
 
 While a task runs, type a new instruction and press Enter to redirect the agent
 (the turn in progress is dropped), or type /stop (or press Ctrl+C) to halt
-Ghost at once. On Windows, pressing Esc twice in any app also stops it, and
-Ctrl+Alt+G is Ghost's own physical emergency stop.
+Ghost at once. On Windows and macOS, pressing Esc twice in any app also stops
+it. On Windows, Ctrl+Alt+G is Ghost's own physical emergency stop as well.
 
   python agent.py --ui --guide             # Show me: Ghost points, you click
 
@@ -140,6 +140,12 @@ def main() -> int:
     if args.instructions is not None:
         prefs["instructions"] = args.instructions
         saved.save(prefs)
+    if sys.platform == "darwin" and not (args.no_overlay and args.no_global_stop):
+        import mac_helper  # one helper process draws the ring and listens for Esc
+
+        pid = getattr(getattr(ghost, "proc", None), "pid", None)
+        mac_helper.start(overlay=not args.no_overlay, stop=not args.no_global_stop,
+                         ghost_pids=(pid,) if pid else (), prompt=not os.environ.get("CI"))
     overlay = None if args.no_overlay else make_overlay()
     from recipes import Recipes
     console = Console()
@@ -152,6 +158,9 @@ def main() -> int:
         from hotkey import start_global_stop
 
         session.global_stop = start_global_stop(session)
+        note = getattr(start_global_stop, "last_error", "")
+        if note and sys.platform == "darwin":
+            print(f"[stop] {note}. Esc in the panel, /stop and Ctrl+C still work.", file=sys.stderr)
     session.models = "mock" if args.mock else describe_models(args)
     panel = None
     if args.ui:

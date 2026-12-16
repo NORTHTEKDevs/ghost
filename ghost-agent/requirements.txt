@@ -1,3 +1,6 @@
 anthropic>=0.40.0
+# macOS: on-screen pointing and the double-Esc stop (mac_helper.py)
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
 # optional: local push-to-talk in the control panel
 # faster-whisper>=1.0

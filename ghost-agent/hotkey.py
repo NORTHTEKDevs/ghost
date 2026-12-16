@@ -1,12 +1,14 @@
 """Stop from anywhere: press Esc twice, in any app, to halt a running task.
 
 The control panel's Esc only works while the panel has focus. This adds a
-system-wide double-Esc on Windows through a low-level keyboard hook. Key
+system-wide double-Esc: on Windows through a low-level keyboard hook, on macOS
+through a listen-only Quartz event tap in the helper process (mac_helper.py). Key
 presses Ghost itself injects (it may send Escape to close a menu) carry the
 injected flag and are ignored, so the agent can never stop itself. The hook
 only watches for Escape; no other key is read or recorded.
 
-Ghost's own Ctrl+Alt+G emergency stop keeps working alongside this.
+Ghost's own Ctrl+Alt+G emergency stop keeps working alongside this on
+Windows. Ghost's macOS engine has no physical stop key, so on a Mac this is it.
 """
 from __future__ import annotations
 
@@ -39,15 +41,27 @@ class DoubleTap:
 
 
 def start_global_stop(session) -> bool:
-    """Install the hook. Returns False where it is not supported (non-Windows)."""
-    if sys.platform != "win32":
-        return False
+    """Install the hook. Returns False where it is not supported or not permitted."""
+    start_global_stop.last_error = ""
 
     def fire():
         if session.running.is_set():
             session.interrupt(hard=True)
 
     tap = DoubleTap(fire)
+    if sys.platform == "darwin":
+        import mac_helper
+
+        h = mac_helper.shared() or mac_helper.start()
+        if not h.stop_ok:
+            start_global_stop.last_error = h.error
+            return False
+        h.on_esc = lambda injected: tap.press(injected=injected)
+        if h.error:
+            start_global_stop.last_error = h.error
+        return True
+    if sys.platform != "win32":
+        return False
     ready = threading.Event()
     ok = [False]
     err = [0]

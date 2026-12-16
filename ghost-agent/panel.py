@@ -14,6 +14,7 @@ import queue
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -243,7 +244,7 @@ class Panel:
             q.put(row)
 
     def open(self) -> None:
-        """Open as a small app window (Edge/Chrome --app) if possible, else a browser tab."""
+        """Open as a small app window (Chrome/Edge/Brave --app) if possible, else a browser tab (Safari on a Mac)."""
         import os
 
         candidates = [shutil.which(e) for e in ("msedge", "chrome", "google-chrome", "chromium", "brave")]
@@ -251,6 +252,11 @@ class Panel:
             if base:
                 candidates += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
                                os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+        if sys.platform == "darwin":
+            for root in ("/Applications", os.path.expanduser("~/Applications")):
+                for app, exe in (("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"),
+                                 ("Brave Browser", "Brave Browser"), ("Chromium", "Chromium"), ("Arc", "Arc")):
+                    candidates.append(os.path.join(root, f"{app}.app", "Contents", "MacOS", exe))
         for path in candidates:
             if path and os.path.isfile(path):
                 try:

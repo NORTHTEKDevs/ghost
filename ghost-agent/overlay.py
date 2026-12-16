@@ -5,8 +5,10 @@ full-screen, always-on-top, click-through Tk window whose background is a
 transparent color key. Only the ring and label are visible, and clicks pass
 straight through to the app underneath.
 
-Windows is the supported backend (layered + transparent window styles).
-Elsewhere `make_overlay()` returns None and pointing shows up in the control
+Windows uses this Tk window (layered + transparent window styles). macOS
+uses a native click-through window in a helper process (mac_helper.py), since
+AppKit only draws from a main thread. Elsewhere, or when the helper cannot
+start, `make_overlay()` returns None and pointing shows up in the control
 panel only. Nothing is captured or stored: the overlay only draws.
 """
 from __future__ import annotations
@@ -133,8 +135,29 @@ class TkOverlay:
         gc.collect()
 
 
+class MacOverlay:
+    """Draws through the macOS helper process."""
+
+    def __init__(self, helper) -> None:
+        self.helper = helper
+
+    def show(self, rect: list[int], label: str = "") -> bool:
+        return self.helper.overlay_ok and self.helper.send({"op": "show", "rect": list(rect), "label": label})
+
+    def clear(self) -> None:
+        self.helper.send({"op": "clear"})
+
+    def close(self) -> None:
+        self.clear()  # the helper itself closes when the agent exits
+
+
 def make_overlay():
     """The screen overlay for this OS, or None (pointing then shows in the panel only)."""
+    if sys.platform == "darwin":
+        import mac_helper
+
+        h = mac_helper.shared() or mac_helper.start()
+        return MacOverlay(h) if h.overlay_ok else None
     if sys.platform != "win32":
         return None
     o = TkOverlay()
