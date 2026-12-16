@@ -17,10 +17,54 @@ python agent.py --tasks tasks-example.json --approve auto
 
 <img src="docs/panel.png" width="440" alt="Light theme, mid-task: a collapsible Working timeline shows narration and each step in plain language with Verified or No change badges, followed by an Allow this step? card for a shell command."> <img src="docs/panel-dark.png" width="440" alt="Dark theme, after the task: the timeline collapsed to Worked for 1.6 s, the approval reduced to one line, and a Done and checked in the app result with its passing check.">
 
+## On a Mac
+
+Ghost's macOS engine is partial: on a real Mac it is verified for reading
+controls through Accessibility, pressing and setting them, window control and
+display capture. Keyboard and mouse events are implemented but less proven,
+and there is no OCR or per-window screenshot yet ([macOS
+status](../README.md#platform-support), [first-build report](../docs/macos-report.md)).
+The agent tells the model this, along with using Cmd instead of Ctrl, so it
+plays to what works.
+
+```sh
+xcode-select --install                       # compiler and linker, once
+cargo build --release -p ghost-mcp           # from the repo root
+cargo run --release -p ghost-cli -- doctor   # checks Accessibility and Screen Recording
+cd ghost-agent
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt              # includes pyobjc on a Mac
+export ANTHROPIC_API_KEY=...
+python agent.py --ui
+```
+
+macOS grants permissions to the app you start Ghost from (Terminal, iTerm,
+your editor), not to Ghost itself. In System Settings > Privacy & Security,
+allow that app:
+
+- **Accessibility**: required. Ghost reads and operates apps through it.
+- **Screen & System Audio Recording**: for screenshots.
+- **Input Monitoring**: for the double-Esc stop. macOS asks the first time.
+  Without it Ghost still stops from the panel, `/stop` and Ctrl+C.
+- **Microphone**: asked by the browser the first time you hold to talk.
+
+Quit and reopen that app after changing a permission. If macOS asks whether
+Python may find devices on local networks, Ghost does not need it: the panel
+only uses 127.0.0.1. If the panel stops loading after Don't Allow, turn Python
+back on under Local Network.
+
+The pointing ring and the stop listener run in a small helper process
+(`mac_helper.py`), since macOS only draws from a main thread. The ring is a
+click-through window above full-screen apps, one per display, on every Space.
+The listener is listen-only and reads Escape and nothing else. Escape keys
+sent by the ghost-mcp process this agent started are ignored, so Ghost never
+stops itself.
+
 ## Control panel
 
 `--ui` serves a small app on `127.0.0.1` behind a random per-run token and
-opens it as an Edge or Chrome app window. It streams every model sentence and
+opens it as an Edge, Chrome or Brave app window (a Safari tab on a Mac
+without one). It streams every model sentence and
 every action as it happens, with whether it verified and what changed in the
 window. Approval requests and questions appear as cards. Requests from any
 other origin are refused, and nothing loads from the network.
@@ -30,7 +74,7 @@ other origin are refused, and nothing loads from the network.
   are transcribed locally with faster-whisper (audio never leaves the machine)
   and land exactly like typed text, so speaking mid-task redirects it.
 - **Esc or Stop** halts Ghost at once, and declines any pending approval. On
-  Windows, **Esc twice in any app** does the same, so you never have to find
+  Windows and macOS, **Esc twice in any app** does the same, so you never have to find
   the panel first.
 - **Do it / Show me** under the input switches modes. **Careful** (next to it)
   puts the strong model on every turn. The sliders button in the top bar holds
@@ -169,7 +213,11 @@ and tokens (including cached).
 
 A Windows CI job runs the same suite plus real checks that the overlay opens,
 draws and clears, and that the global stop installs and ignores injected
-Escape keys.
+Escape keys. A macOS CI job does the same with pyobjc installed: the helper
+starts, the ring window opens on the right display, ignores the mouse and
+clears, a screenshot of it is kept as a build artifact, Escape keys posted by
+"Ghost" are reported as injected, and a double Escape from any other process
+stops a running task while Ghost's own never does.
 
 `python -m pytest -q tests` runs the controller end to end against a fake
 ghost-mcp (`tests/fake_ghost.py`): no API key, no desktop. They cover the MCP
