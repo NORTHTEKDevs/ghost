@@ -526,6 +526,11 @@ class Session:
 
     def _run_tool(self, use: dict) -> dict:
         name, args, uid = use["name"], use.get("input", {}) or {}, use["id"]
+        if "_unparsed_arguments" in args:  # broken JSON from the model: never guess what it meant
+            self._log("tool", id=uid, name=name, args=args, ok=False, verified=None, ms=0,
+                      error="arguments were not valid JSON", changes=None)
+            return {"type": "tool_result", "tool_use_id": uid, "is_error": True, "content": [{"type": "text", "text":
+                    "not run: the arguments were not valid JSON. Call the tool again with a complete JSON object."}]}
         if not self.policy.read_only(name):
             self.unpaused.wait(timeout=30)  # push-to-talk holds actions (looking goes on), never forever
         if self.stopped.is_set() or self.cancel.is_set():

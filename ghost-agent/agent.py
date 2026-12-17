@@ -25,11 +25,24 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from controller import AnthropicBrain, Console, RoutedBrain, ScriptedBrain, Session  # noqa: E402
+from controller import Console, RoutedBrain, ScriptedBrain, Session  # noqa: E402
 from ghost_mcp import GhostMCP, find_ghost_exe  # noqa: E402
+from openai_brain import is_local, make_brain, parse_model  # noqa: E402
 
 DEFAULT_MODEL = os.environ.get("GHOST_AGENT_MODEL", "claude-sonnet-4-6")
 DEFAULT_FAST_MODEL = os.environ.get("GHOST_AGENT_FAST_MODEL", "claude-haiku-4-5")
+
+
+def pick_fast_model(model: str, fast: str | None) -> str:
+    """The Claude fast model pairs only with a Claude main model.
+
+    Choosing, say, --model ollama:qwen3:8b means every turn stays on that
+    model unless a fast model is named too, so a local run never quietly
+    sends turns to a cloud API.
+    """
+    if fast is not None:
+        return fast
+    return DEFAULT_FAST_MODEL if parse_model(model)[0] == "anthropic" else "none"
 
 
 def load_tasks(source: str) -> list[str]:
@@ -84,7 +97,9 @@ def routed(args) -> bool:
 
 
 def describe_models(args) -> str:
-    return f"{args.fast_model} (fast) + {args.model} (plans, recovers)" if routed(args) else args.model
+    text = f"{args.fast_model} (fast) + {args.model} (plans, recovers)" if routed(args) else args.model
+    models = [args.model] + ([args.fast_model] if routed(args) else [])
+    return text + (", on this machine" if all(is_local(m) for m in models) else "")
 
 
 def main() -> int:
@@ -93,9 +108,12 @@ def main() -> int:
     src.add_argument("--task", help="Run one task and exit")
     src.add_argument("--tasks", help="JSON task list (file or URL), run in order")
     p.add_argument("--ghost", help="Path to ghost-mcp (default: $GHOST_MCP, PATH, ../target)")
-    p.add_argument("--model", default=DEFAULT_MODEL, help="Strong model: plans, and takes over after a miss")
-    p.add_argument("--fast-model", default=DEFAULT_FAST_MODEL,
-                   help="Fast model for routine turns; 'none' uses --model for every turn")
+    p.add_argument("--model", default=DEFAULT_MODEL,
+                   help="Strong model: plans, and takes over after a miss. Claude by default; also "
+                        "openai:<model>, openrouter:<model>, ollama:<model>, lmstudio:<model>, local:<model>")
+    p.add_argument("--fast-model", default=None,
+                   help="Fast model for routine turns; 'none' uses --model for every turn "
+                        "(default: claude-haiku-4-5 with a Claude --model, otherwise none)")
     p.add_argument("--ui", action="store_true", help="Open the control panel (live feed, stop, approvals, voice)")
     p.add_argument("--port", type=int, default=0, help="Control panel port (default: random)")
     p.add_argument("--voice-model", default="base.en",
@@ -121,14 +139,15 @@ def main() -> int:
     p.add_argument("--trace", default="ghost-agent-trace.jsonl")
     p.add_argument("--mock", action="store_true", help="Canned model turns, no API call")
     args = p.parse_args()
+    args.fast_model = pick_fast_model(args.model, args.fast_model)
 
     ghost = GhostMCP([find_ghost_exe(args.ghost)]).initialize()
     if args.mock:
         brain = mock_brain()
     elif routed(args):
-        brain = RoutedBrain(AnthropicBrain(args.fast_model), AnthropicBrain(args.model))
+        brain = RoutedBrain(make_brain(args.fast_model), make_brain(args.model))
     else:
-        brain = AnthropicBrain(args.model)
+        brain = make_brain(args.model)
     import settings as saved
     from overlay import make_overlay
 

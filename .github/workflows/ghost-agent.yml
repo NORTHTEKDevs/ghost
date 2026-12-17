@@ -96,3 +96,65 @@ jobs:
         env:
           GHOST_MCP: ${{ github.workspace }}\target\debug\ghost-mcp.exe
         run: python ghost-agent/tests/smoke_real_ghost.py
+
+  # A real model (small, local, on the runner's CPU) drives the real ghost-mcp
+  # on a real GTK app. No API key: the model runs in Ollama on the runner.
+  live-model-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GHOST_AGENT_LIVE_MODEL: ollama:qwen2.5:3b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install accessibility + display stack
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            at-spi2-core dbus-x11 xvfb zenity libgtk-3-0 gsettings-desktop-schemas openbox
+      - name: Install Ollama and the model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          (OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=1h ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for _ in $(seq 1 30); do curl -sf http://localhost:11434/api/version && break; sleep 1; done
+          ollama pull "${GHOST_AGENT_LIVE_MODEL#ollama:}"
+      - run: cargo build -p ghost-mcp
+      - name: Model drives real ghost-mcp on a GTK app
+        env:
+          GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
+          XDG_SESSION_TYPE: x11
+          GTK_MODULES: gail:atk-bridge
+          NO_AT_BRIDGE: "0"
+        run: |
+          cat > run-live-model.sh <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          gsettings set org.gnome.desktop.interface toolkit-accessibility true || true
+          openbox &
+          sleep 2
+          /usr/libexec/at-spi-bus-launcher --launch-immediately &
+          sleep 3
+          /usr/libexec/at-spi2-registryd &
+          sleep 2
+          zenity --forms --title=GhostAgentCheck --text="ghost-agent live check" --add-entry=Name &
+          sleep 4
+          python ghost-agent/tests/live_model_check.py
+          SH
+          chmod +x run-live-model.sh
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- ./run-live-model.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-model-trace
+          path: |
+            ${{ runner.temp }}/live-model-trace.jsonl
+            ${{ runner.temp }}/ollama.log
+          if-no-files-found: ignore
+          retention-days: 7
