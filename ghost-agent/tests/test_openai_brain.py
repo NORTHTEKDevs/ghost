@@ -179,3 +179,6 @@ def test_local_models_get_the_lean_desktop_toolset(ghost):
     names = {t["name"] for t in s.tools}
     assert not any(n.startswith(("ghost_tab_", "ghost_browser_")) for n in names)
     assert {n for n in names if n.startswith("ghost_")} <= LEAN_TOOLS and "finish" in names
+    assert any("text_input" in b["text"] for b in s.system)  # the call shapes small models get wrong
+    s2, _, _, _ = make(ghost, [], toolset="core")
+    assert not any("Exact call shapes" in b["text"] for b in s2.system)

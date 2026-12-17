@@ -149,6 +149,13 @@ MAC_NOTE = """THIS COMPUTER IS A MAC (macOS):
 - Some apps (Electron, SwiftUI, games) expose few controls. If ghost_see shows little, say so instead of guessing coordinates."""
 
 
+LEAN_NOTE = """Exact call shapes (copy them):
+- Type into a field: ghost_act {"window": "<window title>", "name": "<the field's label>", "action": "type", "text_input": "<what to type>"}. The text to type goes in text_input, never in name.
+- Click a button: ghost_act {"window": "<window title>", "name": "<button label>", "action": "click"}
+- Finish with a check that reads the value back: finish {"summary": "...", "checks": [{"tool": "ghost_assert", "arguments": {"window": "<window title>", "predicate": "value-equals", "name": "<the field's label>", "text": "<what you typed>"}}]}
+If a call fails, read its error and change the arguments; do not repeat the same call."""
+
+
 def system_prompt(platform: str = sys.platform) -> str:
     if platform == "darwin":
         return SYSTEM_PROMPT.replace("{launch_note}\n", "") + "\n\n" + MAC_NOTE
@@ -390,6 +397,8 @@ class Session:
 
     def _build_system(self) -> None:
         blocks = [{"type": "text", "text": system_prompt(self.platform)}]
+        if self.toolset == "lean":  # small models: spell out the shapes they most often get wrong
+            blocks.append({"type": "text", "text": LEAN_NOTE})
         if self._active_mode == "guide":
             blocks.append({"type": "text", "text": GUIDE_NOTE})
         if self.instructions:

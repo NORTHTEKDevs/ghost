@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:  # a new push supersedes the slow live-model runs of the last one
+  group: ghost-agent-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -122,8 +126,12 @@ jobs:
   live-model-linux:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5:3b", "qwen2.5:7b"]
     env:
-      GHOST_AGENT_LIVE_MODEL: ollama:qwen2.5:3b
+      GHOST_AGENT_LIVE_MODEL: ollama:${{ matrix.model }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -172,7 +180,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: live-model-trace
+          name: live-model-trace-${{ strategy.job-index }}
           path: |
             ${{ runner.temp }}/live-model-trace.jsonl
             ${{ runner.temp }}/ollama.log
