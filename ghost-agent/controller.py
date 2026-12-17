@@ -564,7 +564,7 @@ class Session:
 
     def _run_tool(self, use: dict) -> dict:
         name, args, uid = use["name"], use.get("input", {}) or {}, use["id"]
-        args = _unwrap_args(name, args)
+        args = _normalize_args(name, args, self._props(name), self.platform)
         if "_unparsed_arguments" in args:  # broken JSON from the model: never guess what it meant
             self._log("tool", id=uid, name=name, args=args, ok=False, verified=None, ms=0,
                       error="arguments were not valid JSON", changes=None)
@@ -688,6 +688,12 @@ class Session:
                 out[k] = [_slim(e) for e in items[:15]] + ([f"+{len(items) - 15} more"] if len(items) > 15 else [])
         return out
 
+    def _props(self, name: str) -> dict:
+        for t in getattr(self.ghost, "tools", None) or []:
+            if t.get("name") == name:
+                return (t.get("inputSchema") or {}).get("properties") or {}
+        return {}
+
     def _run_checks(self, checks: list[dict]) -> tuple[bool, list[str]]:
         notes: list[str] = []
         if not checks:
@@ -702,6 +708,7 @@ class Session:
         passed = True
         for c in checks:
             tool, args = c.get("tool"), c.get("arguments", {}) or {}
+            args = _normalize_args(tool, args, self._props(tool), self.platform)
             if tool not in CHECK_TOOLS:
                 passed = False
                 notes.append(f"{tool}: not an allowed check tool")
@@ -971,12 +978,27 @@ def _existence_only(c: dict) -> bool:
     return False
 
 
-def _unwrap_args(name: str, args: dict) -> dict:
-    """Small models sometimes copy the check shape into a direct call: {"tool": name, "arguments": {...}}.
-    Unwrap only when it names this same tool and nothing else is set, so the meaning is unambiguous."""
-    if (isinstance(args, dict) and set(args) == {"tool", "arguments"} and args.get("tool") == name
-            and isinstance(args.get("arguments"), dict)):
-        return args["arguments"]
+def _normalize_args(name: str, args: dict, props: dict | None = None, platform: str = sys.platform) -> dict:
+    """Fix two mistakes with one clear meaning. Anything ambiguous is passed through for the server to refuse.
+
+    1. Small models copy the check shape into a direct call: {"tool": name, "arguments": {...}}, sometimes
+       with other keys beside it. Merge the inner arguments up when the tool has no "arguments" parameter,
+       "tool" (if present) names this same tool, and no key is given two different values.
+    2. Linux ghost-mcp ignores role when name is given without index, so {"name": "Name", "role": "edit"}
+       types into the label that shares the box's name. Adding index 0 makes it honour the role the caller
+       asked for (the first element with that name and role).
+    """
+    if not isinstance(args, dict):
+        return args
+    props = props or {}
+    inner = args.get("arguments")
+    if isinstance(inner, dict) and "arguments" not in props and args.get("tool", name) == name:
+        rest = {k: v for k, v in args.items() if k not in ("tool", "arguments")}
+        if all(rest.get(k, v) == v for k, v in inner.items()):
+            args = {**rest, **inner}
+    if (platform.startswith("linux") and name == "ghost_act" and args.get("name") and args.get("role")
+            and "index" not in args and "index" in props):
+        args = {**args, "index": 0}
     return args
 
 

@@ -182,14 +182,32 @@ def test_linux_prompt_tells_model_to_target_the_text_box():
         assert "On Linux:" not in system_prompt(other)
 
 
-def test_nested_tool_arguments_are_unwrapped_only_when_unambiguous():
-    from controller import _unwrap_args
+def test_nested_tool_arguments_are_merged_only_when_unambiguous():
+    from controller import _normalize_args
+    props = {"window": {}, "predicate": {}, "name": {}, "role": {}, "text": {}}
     inner = {"window": "W", "predicate": "exists", "name": "OK"}
-    assert _unwrap_args("ghost_assert", {"tool": "ghost_assert", "arguments": inner}) == inner
+    assert _normalize_args("ghost_assert", {"tool": "ghost_assert", "arguments": inner}, props) == inner
+    # Seen from qwen2.5:3b in CI: arguments nested beside the real keys.
+    mixed = {"window": "W", "predicate": "value-equals", "arguments": {"name": "Name", "text": "Ada"}}
+    assert _normalize_args("ghost_assert", mixed, props) == {"window": "W", "predicate": "value-equals",
+                                                              "name": "Name", "text": "Ada"}
     other = {"tool": "ghost_act", "arguments": inner}
-    assert _unwrap_args("ghost_assert", other) == other  # names a different tool: leave it alone
-    extra = {"tool": "ghost_assert", "arguments": inner, "window": "X"}
-    assert _unwrap_args("ghost_assert", extra) == extra
+    assert _normalize_args("ghost_assert", other, props) == other  # names a different tool
+    clash = {"window": "X", "arguments": inner}
+    assert _normalize_args("ghost_assert", clash, props) == clash  # two different windows: let it fail
+    real = {"arguments": {"a": 1}}
+    assert _normalize_args("t", real, {"arguments": {}}) == real  # the tool really takes "arguments"
+
+
+def test_linux_act_with_name_and_role_targets_the_role():
+    from controller import _normalize_args
+    props = {"name": {}, "role": {}, "index": {}, "text_input": {}}
+    call = {"window": "W", "name": "Name", "role": "edit", "action": "type", "text_input": "Ada"}
+    assert _normalize_args("ghost_act", call, props, "linux")["index"] == 0
+    assert "index" not in _normalize_args("ghost_act", call, props, "win32")
+    assert "index" not in _normalize_args("ghost_act", call, props, "darwin")
+    assert _normalize_args("ghost_act", {**call, "index": 2}, props, "linux")["index"] == 2
+    assert "index" not in _normalize_args("ghost_act", {"name": "Name", "action": "click"}, props, "linux")
 
 
 def test_check_reads_inside_the_server_envelope():
