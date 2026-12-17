@@ -155,6 +155,9 @@ jobs:
           ollama pull "${GHOST_AGENT_LIVE_MODEL#ollama:}"
       - run: cargo build -p ghost-mcp
       - name: Model drives real ghost-mcp on a GTK app
+        # 3B is informational: it types the right text but does not finish reliably.
+        # 7B must pass.
+        continue-on-error: ${{ matrix.model == 'qwen2.5:3b' }}
         env:
           GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
           XDG_SESSION_TYPE: x11

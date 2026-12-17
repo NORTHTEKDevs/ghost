@@ -157,6 +157,7 @@ LEAN_NOTE = """Exact call shapes (copy them):
 - Type into a field: ghost_act {"window": "<window title>", "name": "<the field's label>", "role": "edit", "index": 0, "action": "type", "text_input": "<what to type>"}. The text to type goes in text_input, never in name. Keep role and index: a label with the same name often comes before the box.
 - Click a button: ghost_act {"window": "<window title>", "name": "<button label>", "action": "click"}
 - Finish with a check that reads the value back: finish {"summary": "...", "checks": [{"tool": "ghost_assert", "arguments": {"window": "<window title>", "predicate": "value-equals", "name": "<the field's label>", "role": "edit", "text": "<what you typed>"}}]}
+What you typed sits inside the box, so ghost_find and ghost_wait for text will not see it. Once ghost_act type returns ok, call finish with the check above.
 If a call fails, read its error and change the arguments; do not repeat the same call."""
 
 

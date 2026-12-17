@@ -46,6 +46,13 @@ slows a small model down and gives it a wrong one to reach for. Pass
 multi-step tasks, so expect more misses; the completion checks still decide
 what counts as done.
 
+What has been measured: CI runs `qwen2.5:7b` on a 4-core runner's CPU against the
+real `ghost-mcp` and a real GTK form on Linux. It types a name into the form and
+finishes with a passing read-back check (5 turns, about 4 minutes), and a separate
+check confirms the value. `qwen2.5:3b` types the right text but often runs out of
+turns before finishing, so that run is informational. That is one simple task on
+one OS; it says nothing yet about harder tasks or other platforms.
+
 <img src="docs/panel.png" width="440" alt="Light theme, mid-task: a collapsible Working timeline shows narration and each step in plain language with Verified or No change badges, followed by an Allow this step? card for a shell command."> <img src="docs/panel-dark.png" width="440" alt="Dark theme, after the task: the timeline collapsed to Worked for 1.6 s, the approval reduced to one line, and a Done and checked in the app result with its passing check.">
 
 ## On a Mac
