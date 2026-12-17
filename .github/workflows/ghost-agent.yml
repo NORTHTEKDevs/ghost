@@ -99,6 +99,24 @@ jobs:
           GHOST_MCP: ${{ github.workspace }}\target\debug\ghost-mcp.exe
         run: python ghost-agent/tests/smoke_real_ghost.py
 
+  real-server-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyobjc-framework-Cocoa pyobjc-framework-Quartz
+      - run: cargo build -p ghost-mcp
+      - name: Agent against real ghost-mcp
+        env:
+          GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
+        run: python ghost-agent/tests/smoke_real_ghost.py
+
   # A real model (small, local, on the runner's CPU) drives the real ghost-mcp
   # on a real GTK app. No API key: the model runs in Ollama on the runner.
   live-model-linux:
