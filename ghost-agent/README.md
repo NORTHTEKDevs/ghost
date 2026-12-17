@@ -39,7 +39,10 @@ run never sends a turn to a cloud API. Pick a model that supports tool calls.
 If it is text-only and refuses screenshots, the agent stops sending them and
 works from Ghost's accessibility text. Broken tool-call JSON, common from
 small models, comes back to the model as an error to correct; it is never
-guessed at and run. Small local models are much weaker than Claude or GPT at
+guessed at and run. Local models get `--toolset lean` by default: desktop
+app tools only, no browser tabs, shell or flows, because every extra tool
+slows a small model down and gives it a wrong one to reach for. Pass
+`--toolset core` for browser work. Small local models are much weaker than Claude or GPT at
 multi-step tasks, so expect more misses; the completion checks still decide
 what counts as done.
 

@@ -168,3 +168,14 @@ def test_a_text_only_model_that_refuses_images_keeps_working_without_them(llm):
     t = brain.turn("sys", hist, [], lambda _: None, th.Event())
     assert t.content[0]["name"] == "give_up" and brain.images is False
     assert len(srv.requests) == 2 and "image_url" not in json.dumps(srv.requests[1]["body"])
+
+
+def test_local_models_get_the_lean_desktop_toolset(ghost):
+    from controller import LEAN_TOOLS
+
+    assert agent.default_toolset("ollama:qwen2.5:3b") == "lean"
+    assert agent.default_toolset("claude-sonnet-4-6") == "core"
+    s, _, _, _ = make(ghost, [], toolset="lean")
+    names = {t["name"] for t in s.tools}
+    assert not any(n.startswith(("ghost_tab_", "ghost_browser_")) for n in names)
+    assert {n for n in names if n.startswith("ghost_")} <= LEAN_TOOLS and "finish" in names

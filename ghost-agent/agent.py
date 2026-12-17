@@ -33,6 +33,11 @@ DEFAULT_MODEL = os.environ.get("GHOST_AGENT_MODEL", "claude-sonnet-4-6")
 DEFAULT_FAST_MODEL = os.environ.get("GHOST_AGENT_FAST_MODEL", "claude-haiku-4-5")
 
 
+def default_toolset(model: str) -> str:
+    """Local models get the desktop-only set; they do far better with fewer tools to choose from."""
+    return "lean" if is_local(model) else "core"
+
+
 def pick_fast_model(model: str, fast: str | None) -> str:
     """The Claude fast model pairs only with a Claude main model.
 
@@ -132,7 +137,9 @@ def main() -> int:
                    help="ask (default): confirm shell, flows, network and window-close; auto: never ask; "
                         "dry-run: read-only tools run, every action is refused")
     p.add_argument("--dry-run", action="store_true", help="Same as --approve dry-run")
-    p.add_argument("--toolset", choices=["core", "all"], default="core")
+    p.add_argument("--toolset", choices=["lean", "core", "all"], default=None,
+                   help="lean: desktop apps only; core: plus browser tabs, shell, flows; all: everything "
+                        "Ghost offers (default: lean for local models, core otherwise)")
     p.add_argument("--max-turns", type=int, default=40)
     p.add_argument("--allow-unverified", action="store_true",
                    help="Accept finish even when its checks fail (reported as unverified)")
@@ -140,6 +147,7 @@ def main() -> int:
     p.add_argument("--mock", action="store_true", help="Canned model turns, no API call")
     args = p.parse_args()
     args.fast_model = pick_fast_model(args.model, args.fast_model)
+    args.toolset = args.toolset or default_toolset(args.model)
 
     ghost = GhostMCP([find_ghost_exe(args.ghost)]).initialize()
     if args.mock:

@@ -28,7 +28,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from controller import AnthropicBrain, Console, RoutedBrain, ScriptedBrain, Session  # noqa: E402
+from controller import Console, RoutedBrain, ScriptedBrain, Session  # noqa: E402
+from openai_brain import is_local, make_brain, parse_model  # noqa: E402
 from ghost_mcp import GhostMCP, find_ghost_exe  # noqa: E402
 
 
@@ -193,8 +194,11 @@ def main() -> int:
     p.add_argument("--only", action="append", help="Run only this task id (repeatable)")
     p.add_argument("--runs", type=int, default=1)
     p.add_argument("--model", default=os.environ.get("GHOST_AGENT_MODEL", "claude-sonnet-4-6"))
-    p.add_argument("--fast-model", default=os.environ.get("GHOST_AGENT_FAST_MODEL", "claude-haiku-4-5"))
-    p.add_argument("--toolset", choices=["core", "all"], default="core")
+    p.add_argument("--fast-model", default=None,
+                   help="default: claude-haiku-4-5 with a Claude --model, otherwise none")
+    p.add_argument("--toolset", choices=["lean", "core", "all"], default=None,
+                   help="lean: desktop apps only; core: plus browser tabs, shell, flows; all: everything "
+                        "Ghost offers (default: lean for local models, core otherwise)")
     p.add_argument("--max-turns", type=int, default=30)
     p.add_argument("--no-watch", action="store_true")
     p.add_argument("--trace", default=None)
@@ -202,6 +206,10 @@ def main() -> int:
     p.add_argument("--verbose", "-v", action="store_true")
     p.add_argument("--mock", action="store_true", help="Use each task's 'script' turns (harness self-test)")
     args = p.parse_args()
+    if args.fast_model is None:
+        args.fast_model = (os.environ.get("GHOST_AGENT_FAST_MODEL", "claude-haiku-4-5")
+                           if parse_model(args.model)[0] == "anthropic" else "none")
+    args.toolset = args.toolset or ("lean" if is_local(args.model) else "core")
 
     tasks = json.loads(Path(args.tasks).read_text())
     if args.only:
@@ -224,9 +232,9 @@ def main() -> int:
                 if args.mock:
                     brain = ScriptedBrain(task.get("script", []))
                 elif routed:
-                    brain = RoutedBrain(AnthropicBrain(args.fast_model), AnthropicBrain(args.model))
+                    brain = RoutedBrain(make_brain(args.fast_model), make_brain(args.model))
                 else:
-                    brain = AnthropicBrain(args.model)
+                    brain = make_brain(args.model)
                 r = run_one(g, task, brain, args, testbed)
             finally:
                 g.close()

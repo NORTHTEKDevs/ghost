@@ -29,6 +29,13 @@ CORE_TOOLS = {
     "ghost_tab_describe", "ghost_tab_find", "ghost_tab_wait_for", "ghost_tab_screenshot",
     "ghost_tab_scroll", "ghost_tab_select_option", "ghost_tab_close",
 }
+# Desktop apps only, for small and local models: every extra schema costs
+# them prompt time and, worse, gives them a wrong tool to reach for (a 3B
+# model asked to type into a GTK form reached for the browser-tab tools).
+LEAN_TOOLS = {
+    "ghost_see", "ghost_find", "ghost_act", "ghost_key", "ghost_scroll", "ghost_wait", "ghost_assert",
+    "ghost_window", "ghost_screenshot",
+}
 # The model never drives these itself: the controller owns stopping.
 CONTROLLER_ONLY = {"ghost_stop", "ghost_reset", "ghost_focus_policy"}
 # Tools a completion check may use: read-only predicates over real app state.
@@ -403,7 +410,8 @@ class Session:
         guide = self._active_mode == "guide"
         for t in self.ghost.tools:
             name = t["name"]
-            if name in CONTROLLER_ONLY or (toolset == "core" and name not in CORE_TOOLS):
+            if name in CONTROLLER_ONLY or (toolset == "core" and name not in CORE_TOOLS) \
+                    or (toolset == "lean" and name not in LEAN_TOOLS):
                 continue
             if guide and name not in GUIDE_TOOLS:
                 continue
