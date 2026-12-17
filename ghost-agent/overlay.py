@@ -7,7 +7,10 @@ straight through to the app underneath.
 
 Windows uses this Tk window (layered + transparent window styles). macOS
 uses a native click-through window in a helper process (mac_helper.py), since
-AppKit only draws from a main thread. Elsewhere, or when the helper cannot
+AppKit only draws from a main thread. Linux on X11 has no portable
+click-through window, so it draws a frame out of four thin borderless
+windows around the control, plus a label: nothing covers the control itself,
+so there is nothing to click through. On Wayland, or when none of these can
 start, `make_overlay()` returns None and pointing shows up in the control
 panel only. Nothing is captured or stored: the overlay only draws.
 """
@@ -135,6 +138,119 @@ class TkOverlay:
         gc.collect()
 
 
+def frame_geometry(rect, screen_w: int, screen_h: int, pad: int = 6, thick: int = 4):
+    """Four (x, y, w, h) bars that frame `rect` [l, t, r, b] without covering it, clipped to the screen."""
+    l, t, r, b = rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad
+    bars = [(l - thick, t - thick, r - l + 2 * thick, thick),  # top
+            (l - thick, b, r - l + 2 * thick, thick),          # bottom
+            (l - thick, t, thick, b - t),                      # left
+            (r, t, thick, b - t)]                              # right
+    out = []
+    for x, y, w, h in bars:
+        x2, y2 = min(x + w, screen_w), min(y + h, screen_h)
+        x, y = max(x, 0), max(y, 0)
+        if x2 > x and y2 > y:
+            out.append((x, y, x2 - x, y2 - y))
+    return out
+
+
+def label_origin(rect, label_h: int, screen_h: int, pad: int = 6) -> tuple[int, int]:
+    """Below the control when there is room, otherwise above it."""
+    below = rect[3] + pad + 10
+    return (max(rect[0], 0), below if below + label_h < screen_h else max(rect[1] - pad - 10 - label_h, 0))
+
+
+def x11_session() -> bool:
+    import os
+
+    return (sys.platform.startswith("linux") and bool(os.environ.get("DISPLAY"))
+            and os.environ.get("XDG_SESSION_TYPE", "x11").lower() != "wayland")
+
+
+class FrameOverlay:
+    """Linux/X11: a frame of four borderless always-on-top windows, plus a label window."""
+
+    def __init__(self) -> None:
+        self._q: queue.Queue = queue.Queue()
+        self._ready = threading.Event()
+        self.ok = False
+        self.windows: list = []  # for tests: the Tk toplevels, bars first, label last
+        self._thread = threading.Thread(target=self._run, name="ghost-overlay", daemon=True)
+        self._thread.start()
+        self._ready.wait(5)
+
+    show, clear, close = TkOverlay.show, TkOverlay.clear, TkOverlay.close
+
+    def _run(self) -> None:
+        try:
+            import tkinter as tk
+
+            root = tk.Tk()
+            root.withdraw()
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+
+            def popup(bg):
+                w = tk.Toplevel(root, bg=bg, highlightthickness=0, bd=0)
+                w.overrideredirect(True)
+                w.attributes("-topmost", True)
+                w.withdraw()
+                return w
+
+            bars = [popup(RING) for _ in range(4)]
+            tag = popup("#111111")
+            text = tk.Label(tag, fg="white", bg="#111111", font=("Sans", 11, "bold"), padx=10, pady=5)
+            text.pack()
+            self.windows = bars + [tag]
+        except Exception:
+            self._ready.set()
+            return
+        self.ok = True
+        self._ready.set()
+        timer = [None]
+
+        def clear():
+            for w in self.windows:
+                w.withdraw()
+
+        def pump():
+            try:
+                while True:
+                    msg = self._q.get_nowait()
+                    if msg[0] == "quit":
+                        root.destroy()
+                        return
+                    if msg[0] == "clear":
+                        clear()
+                    elif msg[0] == "show":
+                        _, rect, label = msg
+                        clear()
+                        for w, (x, y, bw, bh) in zip(bars, frame_geometry(rect, sw, sh)):
+                            w.geometry(f"{bw}x{bh}+{x}+{y}")
+                            w.deiconify()
+                            w.lift()
+                        if label:
+                            text.configure(text=label)
+                            tag.update_idletasks()
+                            x, y = label_origin(rect, text.winfo_reqheight(), sh)
+                            tag.geometry(f"+{x}+{y}")
+                            tag.deiconify()
+                            tag.lift()
+                        if timer[0]:
+                            root.after_cancel(timer[0])
+                        timer[0] = root.after(HOLD_MS, clear)
+            except queue.Empty:
+                pass
+            root.after(40, pump)
+
+        root.after(40, pump)
+        root.mainloop()
+        timer[0] = None
+        self.windows, bars, tag, text, root = [], None, None, None, None
+        import gc
+
+        gc.collect()
+
+
 class MacOverlay:
     """Draws through the macOS helper process."""
 
@@ -158,6 +274,9 @@ def make_overlay():
 
         h = mac_helper.shared() or mac_helper.start()
         return MacOverlay(h) if h.overlay_ok else None
+    if x11_session():
+        o = FrameOverlay()
+        return o if o.ok else None
     if sys.platform != "win32":
         return None
     o = TkOverlay()

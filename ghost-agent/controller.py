@@ -336,6 +336,7 @@ class Session:
         self.stopped = threading.Event()
         self.steer: queue.Queue[str] = queue.Queue()
         self.running = threading.Event()
+        self._acting, self._acted_at = 0, 0.0  # Ghost's own input in flight (for the Linux stop key)
         self.awaiting = threading.Event()
         self.answers: queue.Queue[str | None] = queue.Queue()
         self.idle_lines: queue.Queue[str | None] = queue.Queue()
@@ -494,6 +495,14 @@ class Session:
             self.unpaused.set()
             self._log("resume")
 
+    def ghost_is_acting(self, grace_s: float = 0.6) -> bool:
+        """True while a Ghost tool call runs, and briefly after (its key events arrive late).
+
+        Where the OS cannot mark injected keys (X11), an Esc that lands now is
+        taken to be Ghost's own, so Ghost pressing Esc never stops Ghost.
+        """
+        return self._acting > 0 or time.monotonic() - self._acted_at < grace_s
+
     def interrupt(self, hard: bool) -> None:
         self.cancel.set()
         self.unpaused.set()
@@ -553,10 +562,14 @@ class Session:
             self._baseline(window or self._last_window)
         self._log("tool_start", id=uid, name=name, args=args)
         t0 = time.perf_counter()
+        self._acting += 1
         try:
             r = self.ghost.call(name, args)
         except Exception as e:  # transport failure: report it to the model
             r = ToolResult(name=name, ok=False, text=f"call failed: {e}")
+        finally:
+            self._acting -= 1
+            self._acted_at = time.monotonic()
         ms = (time.perf_counter() - t0) * 1000
         changes = self._changes(window or self._last_window) if watching and r.ok else None
         if changes is not None and isinstance(r.data, dict):

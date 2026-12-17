@@ -19,6 +19,30 @@ python agent.py --task "Approve INV-2041 in Invoice Editor"
 python agent.py --tasks tasks-example.json --approve auto
 ```
 
+## Choose a model
+
+Claude is the default. Any model behind an OpenAI-compatible API works too,
+picked with a prefix on `--model`:
+
+| `--model` | Where it runs | Key |
+| --- | --- | --- |
+| `claude-sonnet-4-6` (default) | Anthropic | `ANTHROPIC_API_KEY` |
+| `openai:gpt-5` | OpenAI | `OPENAI_API_KEY` |
+| `openrouter:<vendor>/<model>` | OpenRouter | `OPENROUTER_API_KEY` |
+| `ollama:qwen2.5:7b` | Ollama, on this machine | none |
+| `lmstudio:<model>` | LM Studio, on this machine | none |
+| `local:<model>` | llama.cpp server, vLLM, ... (`GHOST_AGENT_BASE_URL`, default `http://localhost:8080/v1`) | optional `GHOST_AGENT_API_KEY` |
+
+With a local model nothing leaves the machine: a non-Claude `--model` uses
+that model for every turn unless you also name a `--fast-model`, so a local
+run never sends a turn to a cloud API. Pick a model that supports tool calls.
+If it is text-only and refuses screenshots, the agent stops sending them and
+works from Ghost's accessibility text. Broken tool-call JSON, common from
+small models, comes back to the model as an error to correct; it is never
+guessed at and run. Small local models are much weaker than Claude or GPT at
+multi-step tasks, so expect more misses; the completion checks still decide
+what counts as done.
+
 <img src="docs/panel.png" width="440" alt="Light theme, mid-task: a collapsible Working timeline shows narration and each step in plain language with Verified or No change badges, followed by an Allow this step? card for a shell command."> <img src="docs/panel-dark.png" width="440" alt="Dark theme, after the task: the timeline collapsed to Worked for 1.6 s, the approval reduced to one line, and a Done and checked in the app result with its passing check.">
 
 ## On a Mac
@@ -78,8 +102,8 @@ other origin are refused, and nothing loads from the network.
   are transcribed locally with faster-whisper (audio never leaves the machine)
   and land exactly like typed text, so speaking mid-task redirects it.
 - **Esc or Stop** halts Ghost at once, and declines any pending approval. On
-  Windows and macOS, **Esc twice in any app** does the same, so you never have to find
-  the panel first.
+  Windows, macOS and Linux (X11), **Esc twice in any app** does the same, so you
+  never have to find the panel first.
 - **Do it / Show me** under the input switches modes. **Careful** (next to it)
   puts the strong model on every turn. The sliders button in the top bar holds
   **custom instructions** added to every task. All three are saved in
@@ -139,9 +163,12 @@ it" means the app shows the result, not that the model thinks you clicked.
 
 <img src="docs/panel-guide.png" width="440" alt="Show me mode mid-task: the panel lists Showed you: Click Approve to approve INV-2041 with an On your screen badge, then Ghost waits while the user clicks. The composer shows the Do it and Show me switch and the Careful speed setting.">
 
-The on-screen ring is a click-through, always-on-top window drawn by the agent
-(`overlay.py`), on Windows only for now. Elsewhere, and for browser tabs, the
-step shows in the panel only and the badge says so. `--no-overlay` turns it
+The on-screen ring is drawn by the agent (`overlay.py`). On Windows it is a
+click-through, always-on-top window; on macOS a native click-through window in
+the helper process. On Linux (X11) it is a frame of four thin always-on-top
+windows around the control plus a label, so nothing covers the control and
+there is nothing to click through. On Wayland, and for browser tabs, the step
+shows in the panel only and the badge says so. `--no-overlay` turns it
 off. The ring clears itself after nine seconds and when the task ends. The
 overlay only draws; it captures nothing.
 
@@ -168,7 +195,7 @@ control it means before a risky step.
 | --- | --- |
 | Type a line and press Enter | The model turn in progress is dropped, remaining queued calls are skipped, and your line becomes the next instruction. |
 | Type `/stop` or press Ctrl+C | `ghost_stop` is sent at once, even while a call is in flight (ghost-mcp handles it on its reader thread). The task ends as `stopped`. |
-| Press Esc twice in any app (Windows) | Same as `/stop`. A low-level keyboard hook watches for Escape only; Escape keys Ghost injects itself are ignored. `--no-global-stop` turns it off. |
+| Press Esc twice in any app (Windows, macOS, Linux X11) | Same as `/stop`. It watches for Escape only (a low-level hook on Windows, a listen-only event tap on macOS, the X RECORD extension on Linux via `python-xlib`); Escape keys Ghost injects itself are ignored. X11 cannot mark injected keys, so there an Esc during a Ghost action, or within 0.6 s of one, counts as Ghost's own. Not on Wayland. `--no-global-stop` turns it off. |
 | Press Ctrl+Alt+G | Ghost's own physical stop. Only you can lift it. |
 
 ## How it differs from the old loop

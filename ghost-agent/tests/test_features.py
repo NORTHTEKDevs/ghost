@@ -157,3 +157,19 @@ def test_context_note_skips_tools_the_server_does_not_offer(ghost):
     note = s._context_note()
     assert "ghost_session_state" not in called and "ghost_window" in called
     assert "ghost_session_state" not in note
+
+
+def test_ghost_is_acting_covers_the_call_and_a_short_grace(ghost):
+    import time as _t
+
+    s, _, _, _ = make(ghost, [[use(1, "ghost_key", {"window": "Invoice Editor", "keys": "Escape"})],
+                              [use(2, "give_up", {"reason": "x"})]])
+    seen = []
+    real = ghost.call
+    ghost.call = lambda name, args=None, timeout=None: (seen.append((name, s.ghost_is_acting())),
+                                                        real(name, args, timeout=timeout))[1]
+    assert not s.ghost_is_acting()
+    s.run_task("press escape")
+    assert ("ghost_key", True) in seen
+    _t.sleep(0.7)
+    assert not s.ghost_is_acting()

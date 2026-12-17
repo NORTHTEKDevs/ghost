@@ -6,7 +6,7 @@
 
 While a task runs, type a new instruction and press Enter to redirect the agent
 (the turn in progress is dropped), or type /stop (or press Ctrl+C) to halt
-Ghost at once. On Windows and macOS, pressing Esc twice in any app also stops
+Ghost at once. On Windows, macOS and Linux (X11), pressing Esc twice in any app also stops
 it. On Windows, Ctrl+Alt+G is Ghost's own physical emergency stop as well.
 
   python agent.py --ui --guide             # Show me: Ghost points, you click

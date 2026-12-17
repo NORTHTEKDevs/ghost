@@ -18,8 +18,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest
-      - run: python -m pytest -q ghost-agent/tests
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+      - run: pip install pytest python-xlib
+      # A real X server, so the Linux frame overlay and double-Esc stop run, not skip.
+      - run: xvfb-run -a -s "-screen 0 1280x1024x24" python -m pytest -q -rA ghost-agent/tests
 
   windows:
     runs-on: windows-latest

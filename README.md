@@ -67,10 +67,11 @@ the [safety model](#safety-model).
    approval modes, steering mid-task, a stop button, and replay of tasks it
    has already done. You bring the model API key.
 
-The assistant runs on Windows, Linux and macOS. Pointing at controls on the
-real screen and the double-Esc stop from any app are on Windows and macOS. On
-Linux, pointing shows in the panel and you stop from the panel, `/stop`, or
-Ctrl+C.
+The assistant runs on Windows, Linux and macOS, with Claude, OpenAI-compatible
+APIs, or a local model through Ollama or LM Studio. Pointing at controls on
+the real screen and the double-Esc stop from any app work on Windows, macOS
+and Linux under X11. On Wayland, pointing shows in the panel and you stop from
+the panel, `/stop`, or Ctrl+C.
 
 ## Quick start
 
