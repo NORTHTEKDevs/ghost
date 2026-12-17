@@ -173,3 +173,28 @@ def test_ghost_is_acting_covers_the_call_and_a_short_grace(ghost):
     assert ("ghost_key", True) in seen
     _t.sleep(0.7)
     assert not s.ghost_is_acting()
+
+
+def test_linux_prompt_tells_model_to_target_the_text_box():
+    from controller import system_prompt
+    assert 'role="edit"' in system_prompt("linux") and "index" in system_prompt("linux")
+    for other in ("darwin", "win32"):
+        assert "On Linux:" not in system_prompt(other)
+
+
+def test_nested_tool_arguments_are_unwrapped_only_when_unambiguous():
+    from controller import _unwrap_args
+    inner = {"window": "W", "predicate": "exists", "name": "OK"}
+    assert _unwrap_args("ghost_assert", {"tool": "ghost_assert", "arguments": inner}) == inner
+    other = {"tool": "ghost_act", "arguments": inner}
+    assert _unwrap_args("ghost_assert", other) == other  # names a different tool: leave it alone
+    extra = {"tool": "ghost_assert", "arguments": inner, "window": "X"}
+    assert _unwrap_args("ghost_assert", extra) == extra
+
+
+def test_check_reads_inside_the_server_envelope():
+    from controller import _check_passed
+    from ghost_mcp import ToolResult
+    ok = ToolResult(name="ghost_assert", ok=True, text="", data={"ok": True, "data": {"ok": True, "passed": True}})
+    bad = ToolResult(name="ghost_assert", ok=True, text="", data={"ok": True, "data": {"ok": True, "passed": False}})
+    assert _check_passed(ok) and not _check_passed(bad)

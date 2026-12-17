@@ -173,7 +173,7 @@ jobs:
           sleep 2
           zenity --forms --title=GhostAgentCheck --text="ghost-agent live check" --add-entry=Name &
           sleep 4
-          python ghost-agent/tests/live_model_check.py
+          GHOST_AGENT_LIVE_TURNS=20 python ghost-agent/tests/live_model_check.py
           SH
           chmod +x run-live-model.sh
           xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- ./run-live-model.sh

@@ -7,6 +7,7 @@ Expects a GTK window titled GhostAgentCheck with a Name entry (CI opens one
 with zenity). The agent is told to type a name into it. Passing needs both:
 the agent reports the task verified by its own checks, and an independent
 ghost_assert, run here after the agent has exited, finds the value in the app.
+It asks for role=edit: zenity's "Name" label comes before the "Name" box.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ AGENT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, AGENT)
 
 from ghost_mcp import GhostMCP, find_ghost_exe  # noqa: E402
+from controller import _check_passed  # noqa: E402
 
 WINDOW, FIELD, VALUE = "GhostAgentCheck", "Name", "Ada Lovelace"
 TASK = f"In the window titled {WINDOW}, type {VALUE} into the {FIELD} field. Do not press OK or close the window."
@@ -50,9 +52,10 @@ def main() -> int:
 
     g = GhostMCP([exe]).initialize()
     try:
-        r = g.call("ghost_assert", {"window": WINDOW, "predicate": "value-equals", "name": FIELD, "text": VALUE},
+        r = g.call("ghost_assert", {"window": WINDOW, "predicate": "value-equals", "name": FIELD, "role": "edit",
+                                     "text": VALUE},
                    timeout=60)
-        independent = r.ok and isinstance(r.data, dict) and r.data.get("passed") is True
+        independent = r.ok and _check_passed(r) and '"passed":true' in r.text.replace(" ", "")
         print(f"\nindependent ghost_assert: {r.text[:400]}")
     finally:
         g.close()

@@ -149,17 +149,28 @@ MAC_NOTE = """THIS COMPUTER IS A MAC (macOS):
 - Some apps (Electron, SwiftUI, games) expose few controls. If ghost_see shows little, say so instead of guessing coordinates."""
 
 
+LINUX_NOTE = """On Linux:
+- A text box often shares its name with the label beside it, and the label comes first. To type, pass role="edit" and index=0 with the name: ghost_act {"window": ..., "name": "<label>", "role": "edit", "index": 0, "action": "type", "text_input": ...}. Without the index the name alone picks the label. Check it the same way: ghost_assert with name and role="edit".
+- Typing writes the text through the accessibility layer. If an error says focus could not be confirmed, the call matched something that is not a text box; it is not a reason to focus the window."""
+
 LEAN_NOTE = """Exact call shapes (copy them):
-- Type into a field: ghost_act {"window": "<window title>", "name": "<the field's label>", "action": "type", "text_input": "<what to type>"}. The text to type goes in text_input, never in name.
+- Type into a field: ghost_act {"window": "<window title>", "name": "<the field's label>", "role": "edit", "index": 0, "action": "type", "text_input": "<what to type>"}. The text to type goes in text_input, never in name. Keep role and index: a label with the same name often comes before the box.
 - Click a button: ghost_act {"window": "<window title>", "name": "<button label>", "action": "click"}
-- Finish with a check that reads the value back: finish {"summary": "...", "checks": [{"tool": "ghost_assert", "arguments": {"window": "<window title>", "predicate": "value-equals", "name": "<the field's label>", "text": "<what you typed>"}}]}
+- Finish with a check that reads the value back: finish {"summary": "...", "checks": [{"tool": "ghost_assert", "arguments": {"window": "<window title>", "predicate": "value-equals", "name": "<the field's label>", "role": "edit", "text": "<what you typed>"}}]}
 If a call fails, read its error and change the arguments; do not repeat the same call."""
+
+
+NUDGE = ("Reply with a tool call, not text. If the task is not done, call the next tool. "
+         "If it is done, call the finish tool now with checks that read the result back.")
 
 
 def system_prompt(platform: str = sys.platform) -> str:
     if platform == "darwin":
         return SYSTEM_PROMPT.replace("{launch_note}\n", "") + "\n\n" + MAC_NOTE
-    return SYSTEM_PROMPT.replace("{launch_note}", LAUNCH_NOTE)
+    prompt = SYSTEM_PROMPT.replace("{launch_note}", LAUNCH_NOTE)
+    if platform.startswith("linux"):
+        prompt += "\n\n" + LINUX_NOTE
+    return prompt
 
 
 # ---------------------------------------------------------------------------
@@ -552,6 +563,7 @@ class Session:
 
     def _run_tool(self, use: dict) -> dict:
         name, args, uid = use["name"], use.get("input", {}) or {}, use["id"]
+        args = _unwrap_args(name, args)
         if "_unparsed_arguments" in args:  # broken JSON from the model: never guess what it meant
             self._log("tool", id=uid, name=name, args=args, ok=False, verified=None, ms=0,
                       error="arguments were not valid JSON", changes=None)
@@ -825,7 +837,7 @@ class Session:
                 messages.append({"role": "assistant", "content": turn.content})
                 uses = [b for b in turn.content if b.get("type") == "tool_use"]
                 if not uses:
-                    nudge = self._drain_steer() or "Continue. Call tools to make progress, or finish with checks."
+                    nudge = self._drain_steer() or NUDGE
                     messages.append({"role": "user", "content": [{"type": "text", "text": nudge}]})
                     continue
 
@@ -958,10 +970,22 @@ def _existence_only(c: dict) -> bool:
     return False
 
 
+def _unwrap_args(name: str, args: dict) -> dict:
+    """Small models sometimes copy the check shape into a direct call: {"tool": name, "arguments": {...}}.
+    Unwrap only when it names this same tool and nothing else is set, so the meaning is unambiguous."""
+    if (isinstance(args, dict) and set(args) == {"tool", "arguments"} and args.get("tool") == name
+            and isinstance(args.get("arguments"), dict)):
+        return args["arguments"]
+    return args
+
+
 def _check_passed(r: ToolResult) -> bool:
     d = r.data
     if not isinstance(d, dict):
         return r.ok
+    inner = d.get("data")  # the real server wraps the payload: {"ok":..., "data": {...}}
+    if isinstance(inner, dict) and inner is not d and not _check_passed(ToolResult(name=r.name, ok=True, text="", data=inner)):
+        return False
     if d.get("timed_out") or d.get("ok") is False or d.get("passed") is False or d.get("found") is False:
         return False
     if d.get("unmatched"):  # ghost_query left a field unread
