@@ -47,7 +47,7 @@ multi-step tasks, so expect more misses; the completion checks still decide
 what counts as done.
 
 What has been measured: CI runs `qwen2.5:7b` on a 4-core runner's CPU against the
-real `ghost-mcp` and a real GTK form on Linux. In its last two runs it typed a name
+real `ghost-mcp` and a real GTK form on Linux. In two of three runs, including the latest, it typed a name
 into the form and finished with a passing read-back check (3 and 5 turns, about
 3.5 to 4 minutes), and a separate check confirmed the value. `qwen2.5:3b` sometimes
 finishes and sometimes wanders (once it clicked OK and closed the form), so that
