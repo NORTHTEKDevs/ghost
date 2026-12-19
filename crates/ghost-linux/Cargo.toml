@@ -35,7 +35,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 # ScreenCast stream, so absolute pointer coordinates on Wayland are impossible
 # without one. Ghost creates the stream for its node id only and never connects
 # it to PipeWire, which is what keeps this crate free of C linkage.
-ashpd = { version = "0.13", default-features = false, features = [
+ashpd = { version = "0.14", default-features = false, features = [
     "tokio",
     "remote_desktop",
     "screencast",
