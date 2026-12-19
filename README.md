@@ -56,6 +56,26 @@ To check both claims on your own hardware, run the `ghost verify` command from
 step 3; it exits non-zero if a claim does not hold. And you stay in charge: see
 the [safety model](#safety-model).
 
+## Two ways to use Ghost
+
+1. **As an MCP server (the classic way).** Connect `ghost-mcp` to Claude
+   Desktop, Claude Code, Cursor or any MCP client, and your own agent drives
+   it. That is everything in the [Quick start](#quick-start) below, and it
+   works the same whether or not you ever touch option 2.
+2. **As a live assistant (optional).** [`ghost-agent/`](ghost-agent/README.md)
+   runs a model on top of the same `ghost-mcp`, with a control panel, voice,
+   approval modes, steering mid-task, a stop button, and replay of tasks it
+   has already done. You bring the model API key.
+
+The assistant runs on Windows, Linux and macOS, with Claude, OpenAI-compatible
+APIs, or a local model through Ollama or LM Studio. Pointing at controls on
+the real screen and the double-Esc stop from any app work on Windows, macOS
+and Linux under X11. On Wayland, pointing shows in the panel and you stop from
+the panel, `/stop`, or Ctrl+C.
+In CI, a local model running on the runner (no API key) has completed a real task
+through real `ghost-mcp` on Linux (a GTK form) and macOS (a native AppKit
+form), checked by reading the value back.
+
 ## Quick start
 
 Three steps: install, connect your client, try it.

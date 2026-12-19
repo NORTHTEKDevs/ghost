@@ -1,17 +1,12 @@
 [
   {
     "id": "1",
-    "title": "Open Windows Terminal",
-    "detail": "Launch Windows Terminal using ghost_launch with exe='wt.exe'. Wait for it to open fully before marking done."
+    "title": "Approve invoice INV-2041",
+    "detail": "Open the Invoice Editor window, type INV-2041 into the Invoice field and click Approve. Done when the Status field reads Approved."
   },
   {
     "id": "2",
-    "title": "Navigate to projects directory",
-    "detail": "Click on the terminal window, set clipboard to 'cd C:\\projects', paste with Ctrl+V, then press Enter."
-  },
-  {
-    "id": "3",
-    "title": "List active projects",
-    "detail": "Set clipboard to 'ls', paste with Ctrl+V, press Enter. When you see the directory listing, task is done."
+    "title": "Read the latest Ghost release",
+    "detail": "Launch a headless browser, open https://github.com/NORTHTEKDevs/ghost/releases/latest in a tab and report the release title. Done when the tab title contains 'Release'."
   }
 ]

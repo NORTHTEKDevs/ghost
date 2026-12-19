@@ -1,0 +1,744 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Ghost</title>
+<style>
+  :root {
+    --bg: #ffffff; --surface: #f7f7f8; --surface-2: #efeff1; --line: #e5e5e8; --line-strong: #d4d4d8;
+    --text: #0d0d0f; --text-2: #5d5d66; --text-3: #8e8e98;
+    --ink: #0d0d0f; --on-ink: #ffffff;
+    --ok: #10a37f; --ok-soft: #e7f6f1; --warn: #b26b00; --warn-soft: #fdf4e3; --bad: #d1372e; --bad-soft: #fcebea;
+    --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.06);
+    --focus: 0 0 0 2px var(--bg), 0 0 0 4px #7aa7ff;
+    --r-sm: 8px; --r-md: 12px; --r-lg: 18px; --r-xl: 26px;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+    --ease: cubic-bezier(.2,.8,.2,1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f0f10; --surface: #18181a; --surface-2: #222225; --line: #262629; --line-strong: #34343a;
+      --text: #ececee; --text-2: #a4a4ad; --text-3: #6f6f79;
+      --ink: #ececee; --on-ink: #0f0f10;
+      --ok: #3ccf9f; --ok-soft: #11271f; --warn: #e6a33a; --warn-soft: #2a2112; --bad: #ff6b5f; --bad-soft: #2c1513;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.35);
+      --focus: 0 0 0 2px var(--bg), 0 0 0 4px #5b8cff;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased;
+         display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  button:focus-visible, textarea:focus-visible, summary:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-sm); }
+  svg { display: block; flex: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* ---------- top bar ---------- */
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+  .mark { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+  .mark svg { color: var(--text); }
+  .status { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-2); margin-left: 6px; }
+  .status i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); transition: background .2s; }
+  .status.working i { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
+  .status.approval i, .status.question i { background: var(--warn); }
+  .status.stopped i, .status.offline i { background: var(--bad); }
+  .spacer { flex: 1; }
+  .iconbtn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r-sm); color: var(--text-2); transition: background .15s, color .15s; }
+  .iconbtn:hover { background: var(--surface); color: var(--text); }
+  .pop { position: absolute; top: 50px; right: 12px; width: 280px; background: var(--bg); border: 1px solid var(--line);
+         border-radius: var(--r-md); box-shadow: var(--shadow); padding: 14px; z-index: 5; font-size: 13px; display: none; }
+  .pop.open { display: block; animation: rise .16s var(--ease); }
+  .pop h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; color: var(--text-2); }
+  .kv b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+  .pop hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+
+  /* ---------- transcript ---------- */
+  #scroll { overflow-y: auto; overscroll-behavior: contain; scroll-behavior: smooth; }
+  #feed { max-width: 720px; margin: 0 auto; padding: 8px 20px 28px; display: flex; flex-direction: column; gap: 18px; }
+  .appear { animation: rise .22s var(--ease) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  .empty { min-height: calc(100vh - 260px); display: flex; flex-direction: column; justify-content: center; gap: 22px; padding-top: 24px; }
+  .empty h1 { margin: 0; font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; }
+  .empty p { margin: 6px 0 0; color: var(--text-2); max-width: 46ch; }
+  .chips { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .chip { text-align: left; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--text); font-size: 14px;
+          transition: background .15s, border-color .15s; }
+  .chip span { display: block; color: var(--text-3); font-size: 13px; margin-top: 2px; }
+  .chip:hover { background: var(--surface); border-color: var(--line-strong); }
+
+  .you { align-self: flex-end; max-width: 80%; background: var(--surface-2); padding: 9px 15px; border-radius: var(--r-lg); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .you small { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 2px; }
+  .say { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* activity timeline */
+  .activity { border-radius: var(--r-md); }
+  .activity > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 14px; cursor: pointer; user-select: none; padding: 2px 0; }
+  .activity > summary::-webkit-details-marker { display: none; }
+  .activity > summary:hover { color: var(--text); }
+  .activity > summary .chev { transition: transform .2s var(--ease); }
+  .activity[open] > summary .chev { transform: rotate(90deg); }
+  .shimmer { background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 40%, var(--text-3) 80%); background-size: 200% 100%;
+             -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.6s linear infinite; }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+  .steps { margin: 10px 0 0 7px; padding-left: 18px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  .narr { color: var(--text-2); font-size: 14px; padding: 4px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .step { position: relative; }
+  .step > button { width: 100%; display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: start; text-align: left;
+                   padding: 5px 8px 5px 6px; margin-left: -6px; border-radius: var(--r-sm); font-size: 14px; transition: background .12s; }
+  .step > button:hover { background: var(--surface); }
+  .step .ic { width: 18px; height: 22px; display: grid; place-items: center; color: var(--text-3); }
+  .step .what { overflow-wrap: anywhere; color: var(--text); }
+  .step .what em { font-style: normal; color: var(--text-3); }
+  .step .meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: 2px; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 1px 7px 1px 5px; border-radius: 999px; }
+  .badge.ok { color: var(--ok); background: var(--ok-soft); }
+  .badge.warn { color: var(--warn); background: var(--warn-soft); }
+  .badge.bad { color: var(--bad); background: var(--bad-soft); }
+  .step.pending .ic svg { animation: spin .9s linear infinite; color: var(--text-2); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .step.error .what { color: var(--bad); }
+  .detail { display: none; margin: 2px 0 8px 22px; }
+  .step.open .detail { display: block; animation: rise .16s var(--ease); }
+  pre { margin: 0; font: 12.5px/1.5 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm);
+        padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; color: var(--text-2); }
+  .errline { margin: 0 0 6px 22px; font-size: 13px; color: var(--bad); overflow-wrap: anywhere; }
+  .sys { font-size: 13px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+
+  /* cards */
+  .card { border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; background: var(--bg); box-shadow: var(--shadow); }
+  .card .t { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+  .card .d { color: var(--text-2); margin: 4px 0 12px; font-size: 14px; }
+  .card pre { margin-bottom: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { height: 36px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 500; border: 1px solid var(--line-strong); transition: background .15s, opacity .15s; }
+  .btn:hover { background: var(--surface); }
+  .btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .btn.primary:hover { opacity: .88; background: var(--ink); }
+  .resolved.compact { margin: 2px 0 14px; padding-left: 2px; }
+  .resolved .w { color: var(--text-2); overflow-wrap: anywhere; }
+  .resolved { font-size: 13px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+
+  .result { display: flex; flex-direction: column; gap: 8px; }
+  .result .verdict { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+  .result .verdict.ok { color: var(--ok); }
+  .result .verdict.warn { color: var(--warn); }
+  .result .verdict.bad { color: var(--bad); }
+  .result .body { font-size: 15px; }
+  .checks { font-size: 13px; color: var(--text-2); }
+  .checks summary { cursor: pointer; color: var(--text-3); list-style: none; display: inline-flex; gap: 4px; align-items: center; }
+  .checks summary::-webkit-details-marker { display: none; }
+  .checks ul { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .checks li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+  .foot { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  /* ---------- composer ---------- */
+  .dock { padding: 0 16px 14px; background: linear-gradient(to bottom, transparent, var(--bg) 22px); }
+  .composer { max-width: 720px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--bg);
+              box-shadow: var(--shadow); padding: 10px 10px 10px 18px; display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end;
+              transition: border-color .15s; }
+  .composer:focus-within { border-color: var(--text-3); }
+  textarea { border: 0; outline: 0; resize: none; background: transparent; color: var(--text); font: inherit; line-height: 1.5;
+             padding: 7px 0; max-height: 160px; min-height: 24px; }
+  textarea::placeholder { color: var(--text-3); }
+  .actions { display: flex; align-items: center; gap: 6px; }
+  .round { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; transition: background .15s, opacity .15s, transform .1s; }
+  .round:active { transform: scale(.96); }
+  .ghostbtn { color: var(--text-2); }
+  .ghostbtn:hover { background: var(--surface); color: var(--text); }
+  .send { background: var(--ink); color: var(--on-ink); }
+  .send:disabled { opacity: .25; cursor: default; }
+  .send.stop { background: var(--ink); }
+  .listening { display: none; align-items: center; gap: 12px; padding: 6px 0; min-height: 38px; color: var(--text-2); font-size: 14px; }
+  .composer.voice textarea { display: none; }
+  .composer.voice .listening { display: flex; }
+  .composer.voice { border-color: var(--text-3); }
+  #wave { height: 26px; flex: 1; min-width: 60px; }
+  #heardText { flex: 0 1 auto; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #mic.live { background: var(--bad); color: #fff; }
+  .composer { grid-template-columns: 1fr; padding: 10px 10px 8px 18px; gap: 4px; }
+  .bar { display: flex; align-items: center; gap: 6px; margin-left: -8px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--surface-2); }
+  .seg button { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 13px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; transition: background .15s, color .15s; }
+  .seg button[aria-checked="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 0 0 1px var(--line); }
+  .pill { height: 32px; padding: 0 10px; border-radius: 999px; font-size: 13px; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .pill:hover { background: var(--surface); color: var(--text); }
+  .pill .chev { transform: rotate(90deg); }
+  .menu { position: absolute; bottom: 44px; left: 0; width: 250px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md);
+          box-shadow: var(--shadow); padding: 6px; z-index: 6; display: none; }
+  .menu.open { display: block; animation: rise .14s var(--ease); }
+  .menu button { width: 100%; text-align: left; padding: 8px 10px; border-radius: var(--r-sm); display: grid; grid-template-columns: 1fr 16px; gap: 2px 8px; font-size: 14px; }
+  .menu button:hover { background: var(--surface); }
+  .menu button small { grid-column: 1; color: var(--text-3); font-size: 12px; }
+  .menu button svg { grid-row: 1 / span 2; grid-column: 2; align-self: center; visibility: hidden; }
+  .menu button[aria-checked="true"] svg { visibility: visible; }
+  .rel { position: relative; }
+  .pending-note { font-size: 12px; color: var(--text-3); margin-left: 4px; }
+  .pop.wide { width: 340px; }
+  .pop textarea { width: 100%; min-height: 120px; max-height: 260px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 8px 10px; font-size: 13.5px; background: var(--bg); }
+  .pop textarea:focus { border-color: var(--text-3); }
+  .pop p { margin: 0 0 10px; color: var(--text-2); }
+  .pop .row { justify-content: flex-end; align-items: center; margin-top: 10px; }
+  .pop .btn { height: 32px; font-size: 13px; padding: 0 14px; }
+  .saved { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
+  .saved li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .saved li:first-child { border-top: 0; }
+  .saved .t { font-size: 13.5px; overflow-wrap: anywhere; }
+  .saved .m { grid-column: 1; font-size: 12px; color: var(--text-3); }
+  .saved .x { grid-row: 1 / span 2; grid-column: 2; font-size: 12.5px; color: var(--text-2); padding: 4px 8px; border-radius: 999px; }
+  .saved .x:hover { background: var(--surface); color: var(--text); }
+  .saved .empty-row { color: var(--text-3); font-size: 13px; border: 0; display: block; }
+  .composer textarea:focus-visible { box-shadow: none; }
+  .you .tag { display: flex; width: fit-content; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); margin-bottom: 3px; }
+  .step.point .ic { color: #0a84ff; }
+  .badge.info { color: #0a6fd6; background: color-mix(in srgb, #0a84ff 12%, transparent); }
+  @media (prefers-color-scheme: dark) { .badge.info { color: #6cb4ff; } .step.point .ic { color: #6cb4ff; } }
+  .hint { max-width: 720px; margin: 8px auto 0; font-size: 12px; color: var(--text-3); text-align: center; }
+  kbd { font: 11px var(--mono); padding: 0 5px; border: 1px solid var(--line); border-radius: 5px; color: var(--text-2); background: var(--surface); }
+  @media (max-width: 480px) { #feed { padding: 8px 14px 24px; } .dock { padding: 0 10px 10px; } .hint { display: none; } .empty h1 { font-size: 22px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-ghost" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5a7.5 7.5 0 0 0-7.5 7.5v10.6c0 .6.7.9 1.2.5l1.9-1.6 2 1.7c.4.3.9.3 1.3 0L12 19.8l1.1 1.4c.4.3.9.3 1.3 0l2-1.7 1.9 1.6c.5.4 1.2.1 1.2-.5V10A7.5 7.5 0 0 0 12 2.5Zm-2.8 6.7a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8Zm5.6 0a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.6"/></g></symbol>
+    <symbol id="i-click" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 9 11 4-4.6 1.6L13.8 19 9 9Z"/><path d="M5 3.5v2.2M2.5 7H4.7M7.6 4.4 6.2 5.8"/></g></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8"/></g></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></g></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9S14.6 18.4 12 21c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3Z"/></g></symbol>
+    <symbol id="i-win" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M3 9h18"/></g></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></g></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 8.5"/></g></symbol>
+    <symbol id="i-flow" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h9M5 12h14M5 18h7"/><path d="m16 4 2 2-2 2"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m5 12.5 4.2 4.2L19 7"/></symbol>
+    <symbol id="i-checkc" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16 9.5"/></g></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.2M12 16.3h.01"/></g></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3Z"/></g></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></g></symbol>
+    <symbol id="i-spin" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-5.5"/></g></symbol>
+    <symbol id="i-q" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2-2.4 3.5M12 17h.01"/></g></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.8v2.7M12 19.5v2.7M1.8 12h2.7M19.5 12h2.7"/></g></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17l9.5-10"/></g></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M13 2.5 4.5 13.5H11l-1 8 8.5-11H12l1-8Z"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></g></symbol>
+  </defs>
+</svg>
+
+<header>
+  <div class="mark"><svg width="20" height="20" aria-hidden="true"><use href="#i-ghost"/></svg>Ghost</div>
+  <div class="status" id="status" role="status"><i></i><span id="statusText">Connecting</span></div>
+  <div class="spacer"></div>
+  <button class="iconbtn" id="setBtn" aria-label="Custom instructions" aria-expanded="false" aria-controls="sets" title="Custom instructions">
+    <svg width="18" height="18" aria-hidden="true"><use href="#i-sliders"/></svg>
+  </button>
+  <div class="pop wide" id="sets" role="dialog" aria-label="Custom instructions">
+    <h3>Custom instructions</h3>
+    <p>Added to every task. Saved on this computer only.</p>
+    <label for="instr" class="sr">Custom instructions</label>
+    <textarea id="instr" maxlength="4000" placeholder="For example: My invoices live in Invoice Editor. Never send email without asking. Keep replies short."></textarea>
+    <div class="row"><span class="pending-note" id="instrNote"></span><span class="spacer"></span><button class="btn primary" id="instrSave">Save</button></div>
+    <div id="savedWrap" hidden>
+      <hr>
+      <h3>Saved tasks</h3>
+      <p>Tasks that finished with passing checks. Asking again replays them without the model. Kept on this computer only.</p>
+      <ul class="saved" id="savedList"></ul>
+      <div class="row"><span class="spacer"></span><button class="btn" id="forgetAll">Forget all</button></div>
+    </div>
+  </div>
+  <button class="iconbtn" id="perfBtn" aria-label="Session details" aria-expanded="false" aria-controls="perf">
+    <svg width="18" height="18" aria-hidden="true"><use href="#i-gauge"/></svg>
+  </button>
+  <div class="pop" id="perf" role="dialog" aria-label="Session details">
+    <h3>This session</h3>
+    <div class="kv" id="perfStats"></div>
+    <hr>
+    <div class="kv" id="perfInfo"></div>
+  </div>
+</header>
+
+<div id="scroll">
+  <main id="feed" aria-live="polite">
+    <section class="empty" id="empty">
+      <div>
+        <h1>What should Ghost do?</h1>
+        <p>It works your apps in the background, shows each step here, and calls a task done only after checking the result in the app.</p>
+      </div>
+      <div class="chips" id="chips">
+        <button class="chip" data-p="In Invoice Editor, approve invoice INV-2041.">Approve an invoice<span>In Invoice Editor, approve INV-2041</span></button>
+        <button class="chip" data-p="Open the latest Ghost release page in a background tab and tell me its title.">Read a web page<span>Open a page in a background tab</span></button>
+        <button class="chip" data-p="List the windows I have open and tell me which ones Ghost can control.">Look around<span>List open windows and what Ghost can control</span></button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="dock">
+  <div class="composer" id="composer">
+    <div>
+      <label for="input" class="sr">Instruction</label>
+      <textarea id="input" rows="1" placeholder="Tell Ghost what to do"></textarea>
+      <div class="listening" aria-live="assertive"><canvas id="wave" aria-hidden="true"></canvas><span id="heardText">Listening</span></div>
+    </div>
+    <div class="bar">
+      <div class="seg" role="radiogroup" aria-label="Mode" id="modeSeg">
+        <button role="radio" aria-checked="true" data-mode="do" title="Ghost does the task">Do it</button>
+        <button role="radio" aria-checked="false" data-mode="guide" title="Ghost points at each step and you do it">Show me</button>
+      </div>
+      <div class="rel" id="speedWrap" hidden>
+        <button class="pill" id="speedBtn" aria-haspopup="true" aria-expanded="false"><svg width="14" height="14" aria-hidden="true"><use href="#i-bolt"/></svg><span id="speedLabel">Fast</span><svg width="12" height="12" class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <div class="menu" id="speedMenu" role="menu">
+          <button role="menuitemradio" aria-checked="true" data-speed="fast">Fast<small>Quick model for routine steps, strong one to plan and recover</small><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></button>
+          <button role="menuitemradio" aria-checked="false" data-speed="careful">Careful<small>Strong model on every step. Slower, fewer misses</small><svg width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></button>
+        </div>
+      </div>
+      <span class="pending-note" id="nextNote"></span>
+      <span class="spacer"></span>
+      <button class="round ghostbtn" id="mic" aria-label="Hold to talk" title="Hold to talk (Space)" hidden>
+        <svg width="18" height="18" aria-hidden="true"><use href="#i-mic"/></svg>
+      </button>
+      <button class="round send" id="send" aria-label="Send" disabled>
+        <svg width="18" height="18" aria-hidden="true"><use href="#i-up"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="hint" id="hint"><kbd>Enter</kbd> to send. While Ghost works, type to redirect it, or press <kbd>Esc</kbd> to stop.</div>
+</div>
+
+<script>
+const T = new URLSearchParams(location.search).get("t");
+const $ = (id) => document.getElementById(id);
+const feed = $("feed"), scroller = $("scroll"), input = $("input"), sendBtn = $("send");
+let state = "idle", info = {}, group = null, say = null, pendingAsk = null, taskStart = 0, taskSteps = 0;
+const steps = new Map();
+let replayAdapted = false;
+const stats = { model: [], first: [], tool: [], verified: 0, unverified: 0, turns: 0, tasks: 0, passed: 0 };
+
+/* ---------- helpers ---------- */
+function api(path, body, type) {
+  return fetch(path + (path.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(T), {
+    method: "POST", headers: { "Content-Type": type || "application/json", "X-Ghost-Token": T },
+    body: type ? body : JSON.stringify(body || {}),
+  });
+}
+function getJSON(path) {
+  return fetch(path + "?t=" + encodeURIComponent(T), { headers: { "X-Ghost-Token": T } }).then((r) => r.json());
+}
+async function loadSaved() {
+  let d;
+  try { d = await getJSON("/recipes"); } catch { return; }
+  $("savedWrap").hidden = !d.enabled;
+  if (!d.enabled) return;
+  $("forgetAll").hidden = !d.items.length;
+  $("savedList").replaceChildren(...(d.items.length ? d.items.map((r) => {
+    const meta = [`${r.steps} step${r.steps === 1 ? "" : "s"}`,
+      r.replays ? `replayed ${r.replays} time${r.replays === 1 ? "" : "s"}` : "not replayed yet",
+      r.general ? "works with other values" : "exact wording"].join(" · ");
+    const x = h("button", { class: "x", "aria-label": "Forget " + r.task }, "Forget");
+    x.onclick = async (e) => { e.stopPropagation(); await api("/recipes/forget", { task: r.task }); loadSaved(); };
+    return h("li", null, h("span", { class: "t" }, r.task), x, h("span", { class: "m" }, meta));
+  }) : [h("li", { class: "empty-row" }, "Nothing saved yet.")]));
+}
+$("forgetAll").onclick = async (e) => {
+  e.stopPropagation();
+  const b = $("forgetAll");
+  if (!b.dataset.arm) { b.dataset.arm = "1"; b.textContent = "Forget all saved tasks?"; setTimeout(() => { delete b.dataset.arm; b.textContent = "Forget all"; }, 4000); return; }
+  delete b.dataset.arm; b.textContent = "Forget all";
+  await api("/recipes/forget", { all: true }); loadSaved();
+};
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else if (v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+}
+function icon(name, size = 16) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("width", size); s.setAttribute("height", size); s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#i-" + name); s.append(u); return s;
+}
+const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140;
+function add(node, parent = feed) {
+  $("empty")?.remove();
+  const stick = nearBottom();
+  node.classList.add("appear"); parent.append(node);
+  if (stick) scroller.scrollTop = scroller.scrollHeight;
+  return node;
+}
+const ms = (v) => v == null ? "–" : v >= 1000 ? (v / 1000).toFixed(1) + " s" : Math.round(v) + " ms";
+const med = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+const q = (s, n = 48) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+/* ---------- plain-language steps ---------- */
+function describe(name, a = {}) {
+  const w = a.window ? ` in ${a.window}` : "";
+  const target = a.name || a.text || a.description || a.role || "an element";
+  switch (name) {
+    case "point_at": return [a.label ? `Showed you: ${q(a.label, 60)}` : `Pointed at ${target}`, w, "target"];
+    case "ghost_see": return [a.mode === "text" ? "Read the text" : a.mode === "delta" ? "Checked what changed" : "Looked at the controls", w, "eye"];
+    case "ghost_snapshot": return ["Mapped the controls", w, "eye"];
+    case "ghost_find": return [`Located ${target}`, w, "search"];
+    case "ghost_act": {
+      const v = { click: "Clicked", double_click: "Double-clicked", right_click: "Right-clicked", hover: "Hovered over" }[a.action];
+      if (a.action === "type") return [`Typed “${q(a.text_input ?? a.text, 40)}” into ${target}`, w, "type"];
+      return [`${v || "Used"} ${target}`, w, "click"];
+    }
+    case "ghost_key": return [`Pressed ${a.keys}`, w, "type"];
+    case "ghost_scroll": return [`Scrolled ${a.direction || ""}${a.until_name ? " to " + a.until_name : ""}`, w, "flow"];
+    case "ghost_drag": return [`Dragged ${a.from_name || "an item"}${a.to_name ? " onto " + a.to_name : ""}`, w, "click"];
+    case "ghost_wait": return [a.for === "navigate" ? `Loaded ${q(a.url)}` : a.for === "value" ? `Waited for ${a.name || "the value"}` :
+                               a.for === "element" ? `Waited for ${a.name || "an element"}` : a.for === "ms" ? `Paused ${ms(a.ms)}` : "Waited for the app to settle", w, "clock"];
+    case "ghost_assert": return [`Checked ${a.name || "the screen"}${a.text ? ` is “${q(a.text, 30)}”` : ""}`, w, "checkc"];
+    case "ghost_query": return ["Read the fields", w, "search"];
+    case "ghost_run": { const n = Array.isArray(a.steps) ? a.steps.length : null; return [n ? `Ran ${n} steps in one go` : "Ran a multi-step flow", w, "flow"]; }
+    case "ghost_screenshot": return ["Took a screenshot", w || (a.full ? " of the screen" : ""), "image"];
+    case "ghost_window": {
+      if (a.op === "launch") return [`Opened ${q(a.exe || a.name)}`, " on the hidden desktop", "win"];
+      if (a.op === "state") return [`${{ close: "Closed", minimize: "Minimized", maximize: "Maximized", restore: "Restored" }[a.state] || "Changed"} ${a.name}`, "", "win"];
+      if (a.op === "focus" || a.op === "anchor") return [`Switched to ${a.name || "a window"}`, "", "win"];
+      return ["Listed open windows", "", "win"];
+    }
+    case "ghost_shell": return [a.op === "open" ? "Opened a shell" : `Ran ${q(a.cmd || "a command", 52)}`, "", "term"];
+    case "ghost_clipboard": return [a.op === "set" ? "Copied to the clipboard" : "Read the clipboard", "", "type"];
+    case "ghost_session_state": return ["Checked where you are working", "", "eye"];
+    case "ghost_http_get": case "ghost_http_post": { let host = a.url; try { host = new URL(a.url).host; } catch {} return [`${name.endsWith("post") ? "Sent data to" : "Fetched"} ${host}`, "", "globe"]; }
+    case "ghost_browser_launch": return ["Started a background browser", "", "globe"];
+    case "ghost_tab_open": case "ghost_tab_navigate": { let host = a.url || "a page"; try { host = new URL(a.url).host + new URL(a.url).pathname.replace(/\/$/, ""); } catch {} return [`Opened ${q(host)}`, " in a background tab", "globe"]; }
+    case "ghost_tab_click": return [`Clicked ${a.selector || a.text || "on the page"}`, " in a tab", "click"];
+    case "ghost_tab_type": return [`Typed “${q(a.text, 30)}”`, " in a tab", "type"];
+    case "ghost_tab_text": case "ghost_tab_describe": return ["Read the page", "", "eye"];
+    case "ghost_tab_wait_for": return ["Waited for the page", "", "clock"];
+    case "ghost_tab_screenshot": return ["Looked at the page", "", "image"];
+    default: return [name.replace(/^ghost_/, "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), w, "flow"];
+  }
+}
+
+/* ---------- activity groups ---------- */
+function ensureGroup() {
+  if (group) return group;
+  const label = h("span", { class: "shimmer" }, "Working");
+  const count = h("span", null, "");
+  const summary = h("summary", null, label, count, icon("chev", 14));
+  summary.querySelector("svg").classList.add("chev");
+  const list = h("div", { class: "steps" });
+  const d = h("details", { class: "activity", open: "" }, summary, list);
+  d._label = label; d._count = count; d._list = list; d._n = 0; d._t0 = performance.now();
+  add(d);
+  group = d;
+  return d;
+}
+function closeGroup(collapse) {
+  if (!group) return;
+  const secs = ((performance.now() - group._t0) / 1000).toFixed(1);
+  group._label.className = ""; group._label.textContent = `Worked for ${secs} s`;
+  group._count.textContent = group._n ? ` · ${group._n} step${group._n === 1 ? "" : "s"}` : "";
+  if (collapse) group.open = false;
+  group = null;
+}
+function bumpCount() { group._n++; group._count.textContent = ` · ${group._n} step${group._n === 1 ? "" : "s"}`; }
+
+/* ---------- state ---------- */
+const LABEL = { idle: "Ready", working: "Working", approval: "Waiting for you", question: "Waiting for you", stopped: "Stopped", offline: "Offline", connecting: "Connecting" };
+function setState(s) {
+  state = s;
+  $("status").className = "status " + s; $("statusText").textContent = LABEL[s] || s;
+  const busy = s === "working" || s === "approval" || s === "question";
+  sendBtn.classList.toggle("stop", busy && !input.value.trim());
+  sendBtn.replaceChildren(icon(busy && !input.value.trim() ? "stop" : "up", 18));
+  sendBtn.setAttribute("aria-label", busy && !input.value.trim() ? "Stop" : busy ? "Redirect" : "Send");
+  sendBtn.disabled = !busy && !input.value.trim();
+  input.placeholder = s === "working" ? "Redirect Ghost…" : s === "question" ? "Answer Ghost…" : s === "approval" ? "Allow or deny above" : mode === "guide" ? "Ask Ghost to show you how" : "Tell Ghost what to do";
+}
+function renderPerf() {
+  const v = stats.verified + stats.unverified;
+  $("perfStats").replaceChildren(
+    ...[["Tasks", `${stats.passed}/${stats.tasks} checked done`], ["Model turns", stats.turns], ["Model latency (p50)", ms(med(stats.model))],
+        ["First token (p50)", ms(med(stats.first))], ["Action latency (p50)", ms(med(stats.tool))],
+        ["Actions verified", v ? Math.round(100 * stats.verified / v) + "%" : "–"]].flatMap(([k, val]) => [h("span", null, k), h("b", null, String(val))]));
+  const m = String(info.models || "–").split(" + ");
+  const rows = m.length === 2 ? [["Fast model", m[0]], ["Strong model", m[1]]] : [["Model", m[0]]];
+  rows.push(["Approvals", { ask: "Ask for risky steps", auto: "Never ask", "dry-run": "Dry run" }[info.approve] || "–"],
+    ["Ghost", info.server ? "v" + info.server : "connected"], ["Voice", info.voice ? "On, local" : "Off"],
+    ["Pointing", info.overlay ? "On screen" : "In this panel"], ["Stop", info.global_stop ? "Esc Esc in any app" : "Esc in this panel"]);
+  $("perfInfo").replaceChildren(...rows.flatMap(([k, val]) => [h("span", null, k), h("b", null, String(val))]));
+}
+
+/* ---------- events ---------- */
+const on = {
+  hello(d) { info = d; setState(d.state); if (d.voice) { $("mic").hidden = false; } $("speedWrap").hidden = !d.routed; applySettings(d);
+    if (d.global_stop) $("hint").innerHTML = "<kbd>Enter</kbd> to send. While Ghost works, type to redirect it. Press <kbd>Esc</kbd> twice in any app to stop."; renderPerf(); },
+  settings(d) { applySettings(d); },
+  point(d) {
+    const s = steps.get(d.id); if (!s) return;
+    requestAnimationFrame(() => { if (d.rect) s._meta.prepend(h("span", { class: "badge info" }, icon("target", 12), d.drawn ? "On your screen" : "Panel only")); });
+  },
+  state(d) { setState(d.state); },
+  task_start(d) {
+    replayAdapted = false;
+    closeGroup(true); say = null; taskStart = performance.now(); taskSteps = 0; stats.tasks++; taskMode = d.mode || "do";
+    savedRecipe = false;
+    const t = h("span", null, d.task);
+    lastYou = add(h("div", { class: "you" }, d.mode === "guide" ? h("div", { class: "tag" }, icon("target", 12), "Show me") : null, t)); lastYou._text = t; renderPerf();
+  },
+  text(d) {
+    const g = ensureGroup();
+    if (!say) { say = h("div", { class: "narr" }); add(say, g._list); }
+    say.textContent += d.delta;
+    if (nearBottom()) scroller.scrollTop = scroller.scrollHeight;
+  },
+  model(d) { say = null; if (d.cancelled) return; stats.turns++; stats.model.push(d.ms); if (d.first_token_ms) stats.first.push(d.first_token_ms); renderPerf(); },
+  tool_start(d) {
+    const g = ensureGroup(); say = null;
+    const [what, where, ic] = describe(d.name, d.args);
+    const meta = h("span", { class: "meta" });
+    const btn = h("button", { "aria-expanded": "false" }, h("span", { class: "ic" }, icon("spin", 15)),
+                  h("span", { class: "what" }, what, where ? h("em", null, where) : null), meta);
+    const detail = h("div", { class: "detail" }, h("pre", null, JSON.stringify({ tool: d.name, ...d.args }, null, 2)));
+    const s = h("div", { class: "step pending" + (d.name === "point_at" ? " point" : "") }, btn, detail);
+    s._ic = ic; s._meta = meta; s._detail = detail; s._btn = btn;
+    btn.onclick = () => { s.classList.toggle("open"); btn.setAttribute("aria-expanded", s.classList.contains("open")); };
+    steps.set(d.id, s); add(s, g._list); bumpCount(); taskSteps++;
+  },
+  tool(d) {
+    if (!steps.has(d.id)) on.tool_start(d);
+    if (d.name === "point_at" && d.ok) { const s = steps.get(d.id); s.classList.remove("pending"); s.querySelector(".ic").replaceChildren(icon("target", 15)); s._meta.append(ms(d.ms)); return; }
+    const s = steps.get(d.id);
+    s.classList.remove("pending");
+    s.querySelector(".ic").replaceChildren(icon(d.ok ? s._ic : "alert", 15));
+    const meta = s._meta; meta.replaceChildren();
+    if (!d.ok) { s.classList.add("error"); meta.append(h("span", { class: "badge bad" }, icon("x", 12), "Failed")); }
+    else if (d.verified === true) { meta.append(h("span", { class: "badge ok" }, icon("check", 12), "Verified")); stats.verified++; }
+    else if (d.verified === false) { meta.append(h("span", { class: "badge warn" }, icon("alert", 12), "No change")); stats.unverified++; }
+    meta.append(ms(d.ms));
+    if (d.changes && Object.keys(d.changes).length) {
+      s._detail.prepend(h("div", { class: "sys", style: "margin-bottom:6px" }, Object.entries(d.changes).map(([k, n]) => `${n} ${k}`).join(" · ") + " in the window"));
+    }
+    if (d.error) s.after(h("div", { class: "errline" }, q(d.error, 220)));
+    stats.tool.push(d.ms); renderPerf();
+  },
+  escalate(d) { const g = ensureGroup(); say = null; add(h("div", { class: "sys" }, icon("gauge", 13), "Switched to the stronger model: " + d.reason), g._list); },
+  steer(d) {
+    if (d.source === "voice" && lastYou) { lastYou._text.textContent = d.text; return; }  // the rest of the sentence you were saying
+    closeGroup(false); say = null; add(h("div", { class: "you" }, h("small", null, "Redirected"), d.text));
+  },
+  replay_start(d) {
+    const swaps = Object.entries(d.adapted || {});
+    replayAdapted = swaps.length > 0;
+    const g = ensureGroup(); g._label.textContent = replayAdapted ? "Replaying a task that worked before" : "Replaying what worked last time";
+    const n = `${d.steps} step${d.steps === 1 ? "" : "s"}`;
+    add(h("div", { class: "sys" }, icon("flow", 13), replayAdapted
+      ? `${n} from an earlier task, with ${swaps.map(([o, v]) => `${v} in place of ${o}`).join(", ")}, no model needed`
+      : `${n} from last time, no model needed`), g._list);
+  },
+  replay_end(d) {
+    if (d.ok) return;
+    if (d.reason === "stopped") return;
+    const g = ensureGroup(); g._label.textContent = "Working"; g._label.className = "shimmer";
+    add(h("div", { class: "sys" }, icon("alert", 13), d.reason === "redirected" ? "Replay interrupted, so Ghost is following your new instruction"
+        : d.reason === "checks failed" ? "The replay ran but the result was different this time, so Ghost is taking over"
+        : `Step ${d.at} of the replay failed, so Ghost is taking over from here`), g._list);
+  },
+  recipe_saved() { savedRecipe = true; },
+  heard(d) { if (state !== "working") return; },
+  ask(d) {
+    say = null;
+    if (d.ask === "approval") {
+      const yes = h("button", { class: "btn primary" }, "Allow"), no = h("button", { class: "btn" }, "Deny");
+      const intent = { ghost_shell: "run a command", ghost_http: "send a network request", ghost_tab_eval: "run a script in a browser tab",
+        ghost_run: "run a multi-step flow", ghost_window: "change or close a window", ghost_process: "start or stop a program" }[d.tool] || "take a step that needs your OK";
+      const c = h("div", { class: "card" },
+        h("div", { class: "t" }, icon("shield", 18), "Allow this step?"),
+        h("div", { class: "d" }, `Ghost wants to ${intent}. It always asks before running commands, reaching the network or closing windows.`),
+        h("pre", null, JSON.stringify(d.args, null, 2)), h("div", { class: "row" }, yes, no));
+      yes.onclick = () => answer("y"); no.onclick = () => answer("n");
+      c._what = describe(d.tool, d.args)[0];
+      add(c); yes.focus(); pendingAsk = c;
+    } else {
+      const c = h("div", { class: "card" }, h("div", { class: "t" }, icon("q", 18), "Ghost has a question"),
+        h("div", { class: "d", style: "margin-bottom:0;color:var(--text)" }, d.prompt.replace(/^\[question\]\s*/, "").replace(/>\s*$/, "").trim()));
+      add(c); input.focus(); pendingAsk = c;
+    }
+  },
+  approval(d) { resolveAsk(d.allowed ? "Allowed" : "Denied", d.allowed ? "check" : "x"); },
+  finish(d) {
+    if (!d.ok) { const g = ensureGroup(); add(h("div", { class: "sys" }, icon("alert", 13), "A completion check failed, so Ghost kept working"), g._list); return; }
+    closeGroup(true); say = null; stats.passed++;
+    const ul = h("ul", null, (d.notes || []).map((n) => h("li", null, icon(/: PASS/.test(n) ? "check" : "x", 14), q(n.replace(/^ghost_/, ""), 200))));
+    const n = (d.notes || []).length;
+    add(h("div", { class: "result" },
+      h("div", { class: "verdict ok" }, icon("checkc", 16), taskMode === "guide" ? "You did it, checked in the app" : d.replayed ? (replayAdapted ? "Done the same way as before, checked in the app" : "Done the same way as last time, checked in the app") : "Done and checked in the app"),
+      d.summary ? h("div", { class: "body" }, d.summary) : null,
+      n ? h("details", { class: "checks" }, h("summary", null, `${n} check${n === 1 ? "" : "s"} passed`, icon("chev", 12)), ul) : null));
+    renderPerf();
+  },
+  give_up(d) {
+    closeGroup(true); say = null;
+    add(h("div", { class: "result" }, h("div", { class: "verdict warn" }, icon("alert", 16), "Couldn't finish"), h("div", { class: "body" }, d.reason)));
+  },
+  stop() {
+    closeGroup(true); say = null; resolveAsk("Declined because you stopped", "x");
+    add(h("div", { class: "result" }, h("div", { class: "verdict bad" }, icon("stop", 16), "Stopped"), h("div", { class: "body", style: "color:var(--text-2)" }, "Every action was halted.")));
+  },
+  task_end(d) {
+    closeGroup(true);
+    const label = { verified: "", unverified: "Not verified · ", turn_limit: "Ran out of turns · ", gave_up: "", stopped: "" }[d.status] ?? "";
+    const turns = d.replayed ? "no model turns" : `${d.turns} turn${d.turns === 1 ? "" : "s"}`;
+    const saved = savedRecipe && d.status === "verified" ? " · Saved, so asking again replays it" : "";
+    add(h("div", { class: "foot" }, `${label}${d.seconds} s · ${turns} · ${taskSteps} step${taskSteps === 1 ? "" : "s"}${saved}`));
+  },
+  pause() {}, resume() {},
+};
+function resolveAsk(text, ic) {
+  if (!pendingAsk) return;
+  if (pendingAsk._what) pendingAsk.replaceWith(h("div", { class: "resolved compact" }, icon(ic, 14), h("span", null, text + ": ", h("span", { class: "w" }, pendingAsk._what))));
+  else pendingAsk.querySelector(".row")?.replaceWith(h("div", { class: "resolved" }, icon(ic, 14), text));
+  pendingAsk = null;
+}
+function answer(t) { api("/input", { text: t }); resolveAsk(t === "y" ? "Allowed" : "Denied", t === "y" ? "check" : "x"); }
+
+/* ---------- settings ---------- */
+let mode = "do", speed = "fast", taskMode = "do", lastYou = null, savedRecipe = false;
+function applySettings(d) {
+  if (d.mode) mode = d.mode; if (d.speed) speed = d.speed;
+  if (typeof d.instructions === "string" && document.activeElement !== $("instr")) $("instr").value = d.instructions;
+  for (const b of $("modeSeg").children) b.setAttribute("aria-checked", b.dataset.mode === mode);
+  for (const b of $("speedMenu").children) b.setAttribute("aria-checked", b.dataset.speed === speed);
+  $("speedLabel").textContent = speed === "careful" ? "Careful" : "Fast";
+  const e = $("empty");
+  if (e) {
+    e.querySelector("h1").textContent = mode === "guide" ? "What should Ghost show you?" : "What should Ghost do?";
+    e.querySelector("p").textContent = mode === "guide"
+      ? "Ghost points at each control on your screen and waits while you do it, then checks that you got the result."
+      : "It works your apps in the background, shows each step here, and calls a task done only after checking the result in the app.";
+  }
+  setState(state);
+}
+async function saveSettings(patch) {
+  const r = await api("/settings", patch); const j = await r.json().catch(() => ({}));
+  if (j.error) return add(h("div", { class: "sys" }, icon("alert", 13), j.error));
+  applySettings(j);
+  $("nextNote").textContent = j.applies === "next task" && ("mode" in patch || "speed" in patch) ? "Applies to the next task" : "";
+  return j;
+}
+$("modeSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && b.dataset.mode !== mode) saveSettings({ mode: b.dataset.mode }); });
+$("modeSeg").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault(); const next = mode === "do" ? "guide" : "do"; saveSettings({ mode: next }).then(() => $("modeSeg").querySelector(`[data-mode="${next}"]`).focus());
+});
+function toggleMenu(open) { const m = $("speedMenu"); open = open ?? !m.classList.contains("open"); m.classList.toggle("open", open); $("speedBtn").setAttribute("aria-expanded", open); }
+$("speedBtn").onclick = (e) => { e.stopPropagation(); toggleMenu(); };
+$("speedMenu").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { saveSettings({ speed: b.dataset.speed }); toggleMenu(false); } });
+function toggleSets(open) { const p = $("sets"); open = open ?? !p.classList.contains("open"); p.classList.toggle("open", open); $("setBtn").setAttribute("aria-expanded", open); if (open) { togglePerf(false); loadSaved(); $("instr").focus(); } }
+$("setBtn").onclick = (e) => { e.stopPropagation(); toggleSets(); };
+$("instrSave").onclick = async () => { const j = await saveSettings({ instructions: $("instr").value }); if (j && !j.error) { $("instrNote").textContent = "Saved"; setTimeout(() => { $("instrNote").textContent = ""; toggleSets(false); }, 700); } };
+
+function connect() {
+  const es = new EventSource("/events?t=" + encodeURIComponent(T));
+  for (const k of Object.keys(on)) es.addEventListener(k, (e) => on[k](JSON.parse(e.data)));
+  es.onerror = () => setState("offline");
+}
+
+/* ---------- composer ---------- */
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 160) + "px"; setState(state); }
+function send() {
+  const text = input.value.trim();
+  const busy = state === "working" || state === "approval" || state === "question";
+  if (!text) { if (busy) api("/stop"); return; }
+  if (state === "question" && pendingAsk) { resolveAsk("You answered: " + q(text, 80), "check"); }
+  input.value = ""; autosize(); api("/input", { text });
+}
+input.addEventListener("input", autosize);
+input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+sendBtn.onclick = send;
+$("chips").addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) { input.value = c.dataset.p; autosize(); input.focus(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if ($("perf").classList.contains("open")) return togglePerf(false);
+    if ($("sets").classList.contains("open")) return toggleSets(false);
+    if ($("speedMenu").classList.contains("open")) return toggleMenu(false);
+    e.preventDefault(); api("/stop");
+  }
+  if (e.code === "Space" && !e.repeat && document.activeElement !== input && document.activeElement !== $("instr") && !$("mic").hidden) { e.preventDefault(); talk(true); }
+});
+document.addEventListener("keyup", (e) => { if (e.code === "Space" && document.activeElement !== input && document.activeElement !== $("instr")) talk(false); });
+function togglePerf(open) { const p = $("perf"); open = open ?? !p.classList.contains("open"); p.classList.toggle("open", open); $("perfBtn").setAttribute("aria-expanded", open); }
+$("perfBtn").onclick = (e) => { e.stopPropagation(); toggleSets(false); togglePerf(); };
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("#perf")) togglePerf(false);
+  if (!e.target.closest("#sets")) toggleSets(false);
+  if (!e.target.closest("#speedWrap")) toggleMenu(false);
+});
+
+/* ---------- push-to-talk with a live waveform ---------- */
+let rec = null, chunks = [], raf = 0, actx = null;
+function drawWave(analyser) {
+  const c = $("wave"), g = c.getContext("2d"), dpr = devicePixelRatio || 1;
+  c.width = c.clientWidth * dpr; c.height = c.clientHeight * dpr;
+  const data = new Uint8Array(analyser.fftSize), bars = 48, color = getComputedStyle(document.body).color;
+  const levels = new Array(bars).fill(0);
+  (function frame() {
+    analyser.getByteTimeDomainData(data);
+    let peak = 0; for (const v of data) peak = Math.max(peak, Math.abs(v - 128) / 128);
+    levels.push(Math.min(1, peak * 2.4)); levels.shift();
+    g.clearRect(0, 0, c.width, c.height); g.fillStyle = color;
+    const w = c.width / bars;
+    levels.forEach((l, i) => { const bh = Math.max(2 * dpr, l * c.height); g.globalAlpha = .35 + .65 * (i / bars);
+      g.beginPath(); g.roundRect(i * w + w * .25, (c.height - bh) / 2, w * .5, bh, w * .25); g.fill(); });
+    raf = requestAnimationFrame(frame);
+  })();
+}
+async function talk(down) {
+  if (down) {
+    if (rec) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      api("/hold", { on: true });
+      actx = new AudioContext(); const an = actx.createAnalyser(); an.fftSize = 512; actx.createMediaStreamSource(stream).connect(an);
+      $("composer").classList.add("voice"); $("mic").classList.add("live"); drawWave(an);
+      const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/mp4";
+      rec = new MediaRecorder(stream, { mimeType: type }); chunks = [];
+      let inflight = false; const t0 = performance.now();
+      rec.ondataavailable = async (e) => {
+        chunks.push(e.data);
+        if (inflight || rec?.state !== "recording" || performance.now() - t0 < 1200) return;
+        inflight = true;  // look while you talk: the server may start the task from what it has heard so far
+        try {
+          const b = new Blob(chunks, { type: rec.mimeType });
+          const r = await api("/voice?partial=1", b, b.type.split(";")[0]); const j = await r.json().catch(() => ({}));
+          if (j.text && rec?.state === "recording") $("heardText").textContent = j.text;
+        } finally { inflight = false; }
+      };
+      rec.onstop = async () => {
+        cancelAnimationFrame(raf); actx?.close(); stream.getTracks().forEach((t) => t.stop());
+        $("composer").classList.remove("voice"); $("mic").classList.remove("live");
+        const blob = new Blob(chunks, { type: rec.mimeType }); rec = null;
+        if (blob.size < 2000) { api("/hold", { on: false }); return; }
+        const r = await api("/voice", blob, blob.type.split(";")[0]); const j = await r.json().catch(() => ({}));
+        if (j.error) add(h("div", { class: "sys" }, icon("alert", 13), "Voice: " + j.error));
+      };
+      $("heardText").textContent = "Listening"; rec.start(1000);
+    } catch (err) { add(h("div", { class: "sys" }, icon("alert", 13), "Microphone unavailable: " + err.message)); }
+  } else if (rec && rec.state === "recording") rec.stop();
+}
+$("mic").addEventListener("pointerdown", (e) => { e.preventDefault(); talk(true); });
+$("mic").addEventListener("pointerup", () => talk(false));
+$("mic").addEventListener("pointerleave", () => talk(false));
+
+setState("connecting"); renderPerf(); connect(); input.focus();
+</script>
+</body>
+</html>

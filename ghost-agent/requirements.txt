@@ -1,3 +1,9 @@
+# Claude models (the default). Not needed for openai:, ollama:, lmstudio: or local: models.
 anthropic>=0.40.0
-mss>=9.0.0
-Pillow>=10.0.0
+# macOS: on-screen pointing and the double-Esc stop (mac_helper.py)
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+pyobjc-framework-Quartz>=10.0; sys_platform == "darwin"
+# Linux/X11: the double-Esc stop (hotkey.py)
+python-xlib>=0.33; sys_platform == "linux"
+# optional: local push-to-talk in the control panel
+# faster-whisper>=1.0
