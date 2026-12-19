@@ -182,3 +182,11 @@ def test_local_models_get_the_lean_desktop_toolset(ghost):
     assert any("text_input" in b["text"] for b in s.system)  # the call shapes small models get wrong
     s2, _, _, _ = make(ghost, [], toolset="core")
     assert not any("Exact call shapes" in b["text"] for b in s2.system)
+
+
+def test_model_timeout_can_be_raised_for_slow_hardware(monkeypatch):
+    from openai_brain import OpenAIBrain
+    assert OpenAIBrain("ollama:qwen2.5:3b").timeout == 600
+    monkeypatch.setenv("GHOST_AGENT_MODEL_TIMEOUT", "1800")
+    assert OpenAIBrain("ollama:qwen2.5:3b").timeout == 1800
+    assert OpenAIBrain("ollama:qwen2.5:3b", timeout=5).timeout == 5

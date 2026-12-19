@@ -131,7 +131,7 @@ class OpenAIBrain:
     """Streams one turn from a Chat Completions endpoint, abandoning it on cancel."""
 
     def __init__(self, spec: str, max_tokens: int = 2048, base_url: str | None = None,
-                 api_key: str | None = None, timeout: float = 600):
+                 api_key: str | None = None, timeout: float | None = None):
         from controller import Turn  # local import: controller imports this module lazily
 
         self._Turn = Turn
@@ -143,6 +143,8 @@ class OpenAIBrain:
         self.api_key = api_key or os.environ.get("GHOST_AGENT_API_KEY") or (os.environ.get(key_env) if key_env else "")
         if needs_key and not self.api_key and not base_url and not os.environ.get("GHOST_AGENT_BASE_URL"):
             raise RuntimeError(f"Set {key_env} to use {spec}")
+        # A local model on a slow CPU can take many minutes to read the first prompt.
+        timeout = timeout if timeout is not None else float(os.environ.get("GHOST_AGENT_MODEL_TIMEOUT", "600"))
         self.provider, self.max_tokens, self.timeout = provider, max_tokens, timeout
         self.spec = spec
         # Text-only local models reject images. The first refusal switches

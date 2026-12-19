@@ -72,6 +72,9 @@ APIs, or a local model through Ollama or LM Studio. Pointing at controls on
 the real screen and the double-Esc stop from any app work on Windows, macOS
 and Linux under X11. On Wayland, pointing shows in the panel and you stop from
 the panel, `/stop`, or Ctrl+C.
+In CI, a local model running on the runner (no API key) has completed a real task
+through real `ghost-mcp` on Linux (a GTK form) and macOS (a native AppKit
+form), checked by reading the value back.
 
 ## Quick start
 

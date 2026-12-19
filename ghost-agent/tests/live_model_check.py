@@ -3,8 +3,8 @@
   GHOST_MCP=target/debug/ghost-mcp GHOST_AGENT_LIVE_MODEL=ollama:qwen2.5:3b \
     python ghost-agent/tests/live_model_check.py
 
-Expects a GTK window titled GhostAgentCheck with a Name entry (CI opens one
-with zenity). The agent is told to type a name into it. Passing needs both:
+Expects a window titled GhostAgentCheck with a Name text box: on Linux CI opens
+one with zenity, on macOS it builds tests/apps/GhostAgentCheck.swift. The agent is told to type a name into it. Passing needs both:
 the agent reports the task verified by its own checks, and an independent
 ghost_assert, run here after the agent has exited, finds the value in the app.
 It asks for role=edit: zenity's "Name" label comes before the "Name" box.

@@ -121,6 +121,74 @@ jobs:
           GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
         run: python ghost-agent/tests/smoke_real_ghost.py
 
+  # Real ghost-mcp types into a real native AppKit form and reads it back. Scripted, no model.
+  real-task-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo build -p ghost-mcp -p ghost-cli
+      - run: swiftc -O ghost-agent/tests/apps/GhostAgentCheck.swift -o "$RUNNER_TEMP/GhostAgentCheck"
+      - name: Type into the form and read it back
+        env:
+          GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
+          GHOST_PROBE_STRICT: "1"
+        run: |
+          "$RUNNER_TEMP/GhostAgentCheck" &
+          sleep 5
+          ./target/debug/ghost doctor || true
+          python ghost-agent/tests/probe_form.py
+
+  # A local model drives real ghost-mcp on the same native form. macOS runners
+  # have no GPU for Ollama, so only 3B is practical (about 13 minutes); 7B did
+  # not finish reading its first prompt in 40. Informational, like 3B on Linux.
+  live-model-macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      GHOST_AGENT_LIVE_MODEL: ollama:qwen2.5:3b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r ghost-agent/requirements.txt
+      - name: Install Ollama and the model
+        run: |
+          brew install ollama
+          (OLLAMA_CONTEXT_LENGTH=32768 OLLAMA_KEEP_ALIVE=2h ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for _ in $(seq 1 30); do curl -sf http://localhost:11434/api/version && break; sleep 1; done
+          ollama pull "${GHOST_AGENT_LIVE_MODEL#ollama:}"
+      - run: cargo build -p ghost-mcp
+      - run: swiftc -O ghost-agent/tests/apps/GhostAgentCheck.swift -o "$RUNNER_TEMP/GhostAgentCheck"
+      - name: Model drives real ghost-mcp on a native AppKit form
+        continue-on-error: true
+        env:
+          GHOST_MCP: ${{ github.workspace }}/target/debug/ghost-mcp
+          GHOST_AGENT_LIVE_TURNS: "20"
+          GHOST_AGENT_MODEL_TIMEOUT: "2400"
+          GHOST_AGENT_LIVE_TIMEOUT: "4800"
+        run: |
+          "$RUNNER_TEMP/GhostAgentCheck" &
+          sleep 5
+          python ghost-agent/tests/live_model_check.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-model-trace-macos
+          path: ${{ runner.temp }}/live-model-trace.jsonl
+          if-no-files-found: ignore
+
   # A real model (small, local, on the runner's CPU) drives the real ghost-mcp
   # on a real GTK app. No API key: the model runs in Ollama on the runner.
   live-model-linux:

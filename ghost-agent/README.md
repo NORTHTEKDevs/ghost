@@ -51,7 +51,19 @@ real `ghost-mcp` and a real GTK form on Linux. In two of three runs, including t
 into the form and finished with a passing read-back check (3 and 5 turns, about
 3.5 to 4 minutes), and a separate check confirmed the value. `qwen2.5:3b` sometimes
 finishes and sometimes wanders (once it clicked OK and closed the form), so that
-run is informational. That is one simple task on one OS; it says nothing yet about harder tasks or other platforms.
+run is informational.
+
+On macOS, CI builds a native AppKit form (`tests/apps/GhostAgentCheck.swift`).
+A scripted job types into it through real `ghost-mcp` and reads the value back,
+and that job must pass. A live job runs `qwen2.5:3b`: it typed the name and
+finished verified in 4 turns (about 13 minutes, because the macOS runner gives
+Ollama no GPU, so prompts read at under 10 tokens a second). 7B did not finish
+reading its first prompt in 40 minutes there, so it is not run. On a real Mac
+with Metal, local models are far faster. The macOS live job is informational.
+
+On a slow machine, raise `GHOST_AGENT_MODEL_TIMEOUT` (seconds per model reply,
+default 600). That is one simple task per OS; it says nothing yet about harder
+tasks, or about Windows with a live model.
 
 <img src="docs/panel.png" width="440" alt="Light theme, mid-task: a collapsible Working timeline shows narration and each step in plain language with Verified or No change badges, followed by an Allow this step? card for a shell command."> <img src="docs/panel-dark.png" width="440" alt="Dark theme, after the task: the timeline collapsed to Worked for 1.6 s, the approval reduced to one line, and a Done and checked in the app result with its passing check.">
 
