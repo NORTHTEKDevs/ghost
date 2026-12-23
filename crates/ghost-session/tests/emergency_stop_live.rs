@@ -284,7 +284,7 @@ async fn every_action_path_refuses_while_stopped_and_works_after_reset() {
             // entry (a browser Ghost did not launch - here the test's own browser
             // attached a second time, so no human browser is involved) may not.
             let port = info["port"].as_u64().expect("port") as u16;
-            s.browser_attach("stoptest-attached", port).await.expect("attach");
+            s.browser_attach("stoptest-attached", port, false).await.expect("attach");
             let doomed = s.tab_open("stoptest", "about:blank").await.expect("tab to close");
             stop();
             let attached = s.tab_close("stoptest-attached", &doomed).await;

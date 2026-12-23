@@ -246,12 +246,24 @@ impl GhostSession {
 
     /// Attach to a browser already running with `--remote-debugging-port=<port>`.
     /// Ghost never closes a browser it did not start.
-    pub async fn browser_attach(&self, id: &str, port: u16) -> Result<serde_json::Value> {
+    ///
+    /// `isolate`: this handle sees and drives only the tabs it opens itself, so
+    /// several agents can share one logged-in browser without touching the
+    /// user's tabs or each other's.
+    pub async fn browser_attach(&self, id: &str, port: u16, isolate: bool) -> Result<serde_json::Value> {
         crate::error::ensure_not_stopped()?;
-        let browser = ghost_browser::Browser::attach(port)
-            .await
-            .map_err(|e| GhostError::Intent(e.to_string()))?;
-        let info = serde_json::json!({ "id": id, "port": browser.port(), "attached": true });
+        let browser = if isolate {
+            ghost_browser::Browser::attach_isolated(port).await
+        } else {
+            ghost_browser::Browser::attach(port).await
+        }
+        .map_err(|e| GhostError::Intent(e.to_string()))?;
+        let info = serde_json::json!({
+            "id": id,
+            "port": browser.port(),
+            "attached": true,
+            "isolated": browser.is_isolated(),
+        });
         self.browsers
             .lock()
             .await

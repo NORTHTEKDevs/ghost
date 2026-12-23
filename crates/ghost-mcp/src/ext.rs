@@ -111,7 +111,7 @@ pub async fn dispatch(
         "ghost_browser_attach" => {
             let id = p["id"].as_str().unwrap_or("default").to_string();
             let port = parse_port(p)?;
-            session.browser_attach(&id, port).await.map_err(|e| e.to_string())
+            session.browser_attach(&id, port, false).await.map_err(|e| e.to_string())
         }
         "ghost_browser_close" => {
             let id = p["id"].as_str().unwrap_or("default").to_string();
