@@ -9,6 +9,16 @@ change behaviour.
 
 ### Added
 
+- **Isolated browser attach, so several agents can share one logged-in
+  browser.** `ghost_browser_attach` takes `isolate: true`; the server then
+  lists, drives and closes only the tabs it opened itself with
+  `ghost_tab_open`. The user's tabs and other agents' tabs are left out of
+  `ghost_browser_tabs`, and using one by target id is refused with
+  `TabNotOwned`. Run one Ghost server per agent, each attached to the same
+  debugging port. `ghost_see` and `ghost_act` on a browser window still
+  attach without isolation, so agents sharing a browser should keep to the
+  `ghost_tab_*` tools. Covered by `crates/ghost-browser/tests/isolated_attach.rs`
+  (needs Chrome).
 - **macOS live tests for the two checks PR #56 left to do by hand.** Typing two
   lines into a chat-style field must not press Enter, and a type whose target
   swallows the write must leave the app in front untouched. Mark Kasdorf,

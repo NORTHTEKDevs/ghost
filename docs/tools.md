@@ -358,13 +358,14 @@ Launch an isolated browser for background automation. Each id gets its own proce
 
 ### `ghost_browser_attach`
 
-Attach to a browser already running with --remote-debugging-port=<port> (use for the user's own logged-in browser). Ghost never closes a browser it did not start, and drives background tabs without switching the user's active tab.
+Attach to a browser already running with --remote-debugging-port=<port> (use for the user's own logged-in browser). Ghost never closes a browser it did not start, and drives background tabs without switching the user's active tab. isolate=true limits this server to the tabs it opens itself, so several agents can share one logged-in browser without touching the user's tabs or each other's.
 
 **Attach to a running browser**: changes state, not destructive, reaches the network or runs programs.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string |  | Handle for later calls (default 'default') |
+| `isolate` | boolean |  | true: this server sees and drives only the tabs it opens itself; the user's tabs and other agents' tabs are hidden from it (default false) |
 | `port` | integer | yes | The --remote-debugging-port the running browser was started with |
 
 ### `ghost_browser_close`
