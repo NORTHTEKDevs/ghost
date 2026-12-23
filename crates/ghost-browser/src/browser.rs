@@ -5,6 +5,8 @@ use crate::error::{BrowserError, Result};
 use crate::launch::{self, LaunchOptions, LaunchedBrowser};
 use crate::tab::{Tab, TabInfo};
 use serde_json::json;
+use std::collections::HashSet;
+use std::sync::Mutex;
 
 pub struct Browser {
     cdp: Cdp,
@@ -13,6 +15,11 @@ pub struct Browser {
     /// shutting it down. Never true for an attached browser: killing the user's own
     /// browser because an automation finished would be indefensible.
     owned: bool,
+    /// Set for a handle that may only see and drive the tabs it opened itself
+    /// (`attach_isolated`). Several agents can then share one logged-in browser
+    /// without reading, driving or closing the human's tabs or each other's.
+    /// `None` is the ordinary handle that sees every tab.
+    scope: Option<Mutex<HashSet<String>>>,
 }
 
 impl Browser {
@@ -20,14 +27,41 @@ impl Browser {
     pub async fn launch(opts: &LaunchOptions) -> Result<Self> {
         let info = launch::launch(opts).await?;
         let cdp = Cdp::connect_reconnecting(&info.ws_url, info.port).await?;
-        Ok(Self { cdp, info, owned: true })
+        Ok(Self { cdp, info, owned: true, scope: None })
     }
 
     /// Connect to a browser already running with `--remote-debugging-port=<port>`.
     pub async fn attach(port: u16) -> Result<Self> {
         let info = launch::attach(port).await?;
         let cdp = Cdp::connect_reconnecting(&info.ws_url, info.port).await?;
-        Ok(Self { cdp, info, owned: false })
+        Ok(Self { cdp, info, owned: false, scope: None })
+    }
+
+    /// `attach`, limited to the tabs this handle opens with `new_tab`. Tabs that
+    /// were already open, and tabs other handles open, are left out of `tabs()`
+    /// and `find_tab`, and `tab`/`close_tab` refuse them.
+    pub async fn attach_isolated(port: u16) -> Result<Self> {
+        let mut b = Self::attach(port).await?;
+        b.scope = Some(Mutex::new(HashSet::new()));
+        Ok(b)
+    }
+
+    pub fn is_isolated(&self) -> bool {
+        self.scope.is_some()
+    }
+
+    /// The tab ids this handle opened, or `None` when it is not isolated.
+    fn opened(&self) -> Option<std::sync::MutexGuard<'_, HashSet<String>>> {
+        self.scope.as_ref().map(|m| m.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    fn ensure_in_scope(&self, target_id: &str) -> Result<()> {
+        match self.opened() {
+            Some(ids) if !ids.contains(target_id) => {
+                Err(BrowserError::TabNotOwned(target_id.to_string()))
+            }
+            _ => Ok(()),
+        }
     }
 
     pub fn port(&self) -> u16 {
@@ -57,6 +91,7 @@ impl Browser {
                 detail: "no targetInfos array".into(),
             }
         })?;
+        let opened = self.opened();
         Ok(list
             .iter()
             .filter(|t| t.get("type").and_then(|x| x.as_str()) == Some("page"))
@@ -65,6 +100,7 @@ impl Browser {
                 title: t.get("title").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
                 url: t.get("url").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
             })
+            .filter(|t: &TabInfo| opened.as_ref().is_none_or(|ids| ids.contains(&t.target_id)))
             .collect())
     }
 
@@ -73,6 +109,7 @@ impl Browser {
     /// `flatten: true` multiplexes the tab's session onto the one browser socket
     /// instead of opening a second connection per tab.
     pub async fn tab(&self, target_id: &str) -> Result<Tab> {
+        self.ensure_in_scope(target_id)?;
         let r = self
             .cdp
             .call(
@@ -103,6 +140,9 @@ impl Browser {
             )
             .await?;
         let target_id = field_str(&r, "targetId", "Target.createTarget")?;
+        if let Some(mut ids) = self.opened() {
+            ids.insert(target_id.clone());
+        }
         self.tab(&target_id).await
     }
 
@@ -113,9 +153,13 @@ impl Browser {
         if !self.is_owned() {
             crate::error::ensure_not_stopped()?;
         }
+        self.ensure_in_scope(target_id)?;
         self.cdp
             .call("Target.closeTarget", json!({ "targetId": target_id }), None)
             .await?;
+        if let Some(mut ids) = self.opened() {
+            ids.remove(target_id);
+        }
         Ok(())
     }
 

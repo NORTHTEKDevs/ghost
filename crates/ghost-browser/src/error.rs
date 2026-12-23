@@ -21,6 +21,9 @@ pub enum BrowserError {
     #[error("no tab matching '{0}'")]
     TabNotFound(String),
 
+    #[error("tab '{0}' was not opened by this connection; an isolated attach only drives the tabs it opens (ghost_tab_open)")]
+    TabNotOwned(String),
+
     #[error("selector '{selector}' not found within {ms}ms")]
     SelectorNotFound { selector: String, ms: u64 },
 
