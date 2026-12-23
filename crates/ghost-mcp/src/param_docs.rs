@@ -43,6 +43,7 @@ pub(crate) const PARAM_DOCS: &[(&str, &str, &str)] = &[
     ("ghost_browser_launch", "mode", "headless (invisible, default) or windowed (a real window on a hidden desktop, never on your screen)"),
     ("ghost_browser_attach", "id", "Handle for later calls (default 'default')"),
     ("ghost_browser_attach", "port", "The --remote-debugging-port the running browser was started with"),
+    ("ghost_browser_attach", "isolate", "true: this server sees and drives only the tabs it opens itself; the user's tabs and other agents' tabs are hidden from it (default false)"),
     ("ghost_browser_close", "id", "Browser id to close (default 'default'); an attached browser is only disconnected"),
     ("ghost_browser_tabs", "id", "Browser id (default 'default')"),
     ("ghost_tab_open", "browser", BROWSER),

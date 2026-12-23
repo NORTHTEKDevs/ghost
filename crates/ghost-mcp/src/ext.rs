@@ -30,6 +30,18 @@ fn focus_lock_note(locked: bool) -> &'static str {
     }
 }
 
+/// ghost_browser_attach `isolate`: absent means false; anything but a JSON
+/// boolean is refused, so `"isolate": "true"` cannot quietly attach unisolated.
+fn parse_isolate(p: &Value) -> Result<bool, String> {
+    match p.get("isolate") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(other) => Err(format!(
+            "ghost_browser_attach: isolate must be true or false, got {other}"
+        )),
+    }
+}
+
 /// The DevTools port for ghost_browser_attach. `as u16` wrapped 70000 to 4464.
 fn parse_port(p: &Value) -> Result<u16, String> {
     let n = p["port"].as_u64().ok_or("missing param: port")?;
@@ -111,7 +123,8 @@ pub async fn dispatch(
         "ghost_browser_attach" => {
             let id = p["id"].as_str().unwrap_or("default").to_string();
             let port = parse_port(p)?;
-            session.browser_attach(&id, port, false).await.map_err(|e| e.to_string())
+            let isolate = parse_isolate(p)?;
+            session.browser_attach(&id, port, isolate).await.map_err(|e| e.to_string())
         }
         "ghost_browser_close" => {
             let id = p["id"].as_str().unwrap_or("default").to_string();
@@ -370,9 +383,10 @@ pub fn schemas() -> Vec<Value> {
               "browser": { "type": "string", "enum": ["chrome", "comet", "edge", "brave"] }
           }}}),
         json!({ "name": "ghost_browser_attach",
-          "description": "Attach to a browser already running with --remote-debugging-port=<port> (use for the user's own logged-in browser). Ghost never closes a browser it did not start, and drives background tabs without switching the user's active tab.",
+          "description": "Attach to a browser already running with --remote-debugging-port=<port> (use for the user's own logged-in browser). Ghost never closes a browser it did not start, and drives background tabs without switching the user's active tab. isolate=true limits this server to the tabs it opens itself, so several agents can share one logged-in browser without touching the user's tabs or each other's.",
           "inputSchema": { "type": "object", "required": ["port"], "properties": {
-              "id": { "type": "string" }, "port": { "type": "integer" }
+              "id": { "type": "string" }, "port": { "type": "integer" },
+              "isolate": { "type": "boolean" }
           }}}),
         json!({ "name": "ghost_browser_close",
           "description": "Close a browser ghost launched (attached browsers are only disconnected).",
@@ -748,6 +762,18 @@ mod tests {
         assert!(parse_port(&json!({ "port": 0 })).is_err());
         assert!(parse_port(&json!({})).is_err());
         assert_eq!(parse_port(&json!({ "port": 9222 })), Ok(9222));
+    }
+
+    #[test]
+    fn attach_isolate_is_a_strict_boolean() {
+        assert_eq!(parse_isolate(&json!({})), Ok(false));
+        assert_eq!(parse_isolate(&json!({ "isolate": null })), Ok(false));
+        assert_eq!(parse_isolate(&json!({ "isolate": true })), Ok(true));
+        assert_eq!(parse_isolate(&json!({ "isolate": false })), Ok(false));
+        for bad in [json!("true"), json!(1), json!("yes")] {
+            let e = parse_isolate(&json!({ "isolate": bad })).expect_err("not a boolean");
+            assert!(e.contains("isolate must be true or false"), "{e}");
+        }
     }
 
     #[test]
